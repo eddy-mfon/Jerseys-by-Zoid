@@ -1,0 +1,135 @@
+export type Season = 'New season' | 'Old season' | '';
+export type Category = 'Jerseys' | 'Football Boots' | 'Zoid Specials';
+export type Zone = 'L' | 'P' | 'O';
+export type DeliveryMode = 'door' | 'exp' | 'pick' | 'enq';
+export type DeliveryTarget = 'uni' | 'addr' | '';
+export type OrderStatus = 'New' | 'Paid' | 'Processing' | 'Delivered';
+export type UpdateStatus = 'Pending' | 'Approved' | 'Rejected';
+export type Role = '' | 'admin' | 'supplier';
+export type AdminTab = 'Orders' | 'Updates' | 'Products' | 'Stock' | 'Settings';
+export type SupplierTab = 'Your jerseys' | 'Add new jersey' | 'History';
+export type SizeCode = 'S' | 'M' | 'L' | 'XL' | 'XXL';
+
+export interface Product {
+  id: number;
+  n: string;
+  cat: Category | string;
+  season: Season | string;
+  price: number;
+  pub: boolean;
+  feat: boolean;
+  img: string[];
+  stock: boolean;
+  league: string;
+  lb: number;
+  pb: number;
+  ls: string;
+  ps: string;
+  sv?: number;
+  lt?: boolean;
+  pre?: boolean;
+  v?: number;
+  href?: string;
+  cust?: number;
+  sq?: Record<string, number>;
+}
+
+export interface Order {
+  no: string;
+  text: string;
+  status: OrderStatus | string;
+  pre?: number;
+}
+
+export interface StockUpdate {
+  id: number;
+  k: 'update' | 'new';
+  pid?: number;
+  name: string;
+  league?: string;
+  sizes: Record<string, number>;
+  st: UpdateStatus;
+  at: number;
+  done?: number;
+}
+
+export interface Settings {
+  phone: string;
+  bank: string;
+  Lagos?: number;
+  'Port Harcourt'?: number;
+  baseLocal: number;
+  stepKm: number;
+  stepFee: number;
+  roadF: number;
+  lagosLat: number;
+  lagosLng: number;
+  phLat: number;
+  phLng: number;
+  pickLocal: number;
+  doorFar: number;
+  pickFar: number;
+  cn: number;
+  cb: number;
+  expressExtra: number;
+  terms: string;
+  v5?: number;
+}
+
+export interface Database {
+  p: Product[];
+  o: Order[];
+  s: Settings;
+  u: StockUpdate[];
+}
+
+export interface CartLine {
+  id: number;
+  size: string;
+  qty: number;
+  nm?: string;
+  no?: string;
+  x: string;
+  pre?: number;
+}
+
+export interface CheckoutDraft {
+  n?: string;
+  ph?: string;
+  st?: string;
+  opt?: DeliveryMode | '';
+  dt?: DeliveryTarget;
+  un?: string;
+  hs?: string;
+  ad?: string;
+  ar?: string;
+  pt?: string;
+  tm?: string;
+  nt?: string;
+  m?: DeliveryMode | '';
+  c?: string;
+}
+
+export interface Kit {
+  c: string;
+  f: string;
+  l: string;
+  o?: string;
+}
+
+export type PlaceEntry = [label: string, zone: Zone, lat?: number, lng?: number];
+export type KnownClub = [club: string, league: string];
+
+export interface SearchResult {
+  have: Product[];
+  pre: Product[];
+}
+
+export type RouteState =
+  | { view: 'catalog' }
+  | { view: 'saved' }
+  | { view: 'cart' }
+  | { view: 'admin' }
+  | { view: 'supplier' }
+  | { view: 'product'; product: Product }
+  | { view: 'pre'; club: string };

@@ -1,0 +1,194 @@
+import { AIMGS, IMGS } from '../data/assets';
+import { CLUBS, LIGHT, SV, SZ } from '../data/catalog';
+import { makeProduct } from './format';
+import { core } from './search';
+import type { CartLine, Database, Product, StockUpdate } from '../types';
+
+export const DB_KEY = 'zoid3';
+export const CART_KEY = 'zoidc';
+export const WISH_KEY = 'zoidw';
+
+export const BI: Record<string, string[]> = {};
+
+function loadJson<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? (JSON.parse(raw) as T) : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+const adopt = (q: Product, n: string, im: string[]): void => {
+  BI[n] = im;
+  if ((q.sv || 0) < SV || !q.img || !q.img.length || q.img.every((x, i) => x === im[i])) {
+    q.img = im;
+    q.sv = SV;
+  }
+};
+
+export function initDb(): Database {
+  const seed: Database = {
+    p: ['Liverpool Home 2026/27'].map((n, i) => makeProduct(n, 'Jerseys', 'New season', i + 1)),
+    o: [],
+    u: [],
+    s: {
+      phone: '2348111085097',
+      bank: '[Bank name], [Account number]',
+      Lagos: 3000,
+      'Port Harcourt': 4500,
+      baseLocal: 5000,
+      stepKm: 2.5,
+      stepFee: 500,
+      roadF: 1.3,
+      lagosLat: 6.4549,
+      lagosLng: 3.3946,
+      phLat: 4.8156,
+      phLng: 7.0498,
+      pickLocal: 1500,
+      doorFar: 8000,
+      pickFar: 6500,
+      cn: 4500,
+      cb: 5000,
+      expressExtra: 1000,
+      terms: 'Abia State | Abia Terminal (GIGO Park, Faulks Road, Aba)',
+    },
+  };
+
+  const db = loadJson<Database>(DB_KEY, seed);
+  if (!Array.isArray(db.p)) db.p = seed.p;
+  if (!Array.isArray(db.o)) db.o = [];
+  db.p.forEach((p) => {
+    p.n = String(p.n)
+      .replace(/ 2025\/26$/, ' 2026/27')
+      .replace(/ Away 2026$/, ' Away 2026/27');
+  });
+  db.p = db.p.filter(
+    (p) =>
+      ![
+        'Liverpool Away 2026/27',
+        'Liverpool Third 2026/27',
+        'Liverpool Home 2024/25',
+        'Liverpool Away 2024/25',
+        'Liverpool Third 2024/25',
+      ].includes(p.n)
+  );
+  db.u = db.u || [];
+
+  if (!db.s || !db.s.phone || db.s.phone === '2340000000000') {
+    db.s = { ...seed.s, ...db.s, phone: '2348111085097' };
+  }
+  const existingSettings: Partial<typeof seed.s> = db.s;
+  db.s = {
+    ...seed.s,
+    ...existingSettings,
+  };
+  if (db.s.phone === '2348111085090') db.s.phone = '2348111085097';
+  if (db.s.expressExtra == null) db.s.expressExtra = 1000;
+  if (!db.s.terms) db.s.terms = 'Abia State | Abia Terminal (GIGO Park, Faulks Road, Aba)';
+  if (!db.s.v5) {
+    db.s.pickLocal = 5000;
+    db.s.pickFar = 5000;
+    db.s.cn = 4500;
+    db.s.cb = 5000;
+    db.s.v5 = 1;
+  }
+
+  let id = 100;
+  for (const [l, a] of Object.entries(CLUBS)) {
+    for (const c of a) {
+      const n = c + ' Home 2026/27';
+      id++;
+      if (!db.p.some((p) => p.n === n)) {
+        db.p.push({ ...makeProduct(n, 'Jerseys', 'New season', id, l), feat: false, stock: false });
+      }
+      const q = db.p.find((p) => p.n === n)!;
+      if (IMGS[c]) adopt(q, n, IMGS[c]);
+      if (LIGHT.includes(c)) q.lt = true;
+    }
+  }
+
+  let aid = 200;
+  for (const [n, [l, lt, im]] of Object.entries(AIMGS)) {
+    aid++;
+    if (!db.p.some((p) => p.n === n)) {
+      db.p.push({ ...makeProduct(n, 'Jerseys', 'New season', aid, l), feat: false, stock: false });
+    }
+    const q = db.p.find((p) => p.n === n)!;
+    adopt(q, n, im);
+    if (lt) q.lt = true;
+  }
+
+  return db;
+}
+
+export function saveDbAndCart(
+  db: Database,
+  cart: CartLine[]
+): { quotaExceeded: boolean } {
+  try {
+    localStorage.setItem(
+      DB_KEY,
+      JSON.stringify(db, function (this: Partial<Product>, k: string, v: unknown) {
+        return k === 'img' && this && this.n && BI[this.n] && v === BI[this.n] ? undefined : v;
+      })
+    );
+    localStorage.setItem(CART_KEY, JSON.stringify(cart));
+    return { quotaExceeded: false };
+  } catch (e) {
+    const err = e as { name?: string };
+    return { quotaExceeded: err?.name === 'QuotaExceededError' };
+  }
+}
+
+export function loadCart(): CartLine[] {
+  const c = loadJson<CartLine[]>(CART_KEY, []);
+  return Array.isArray(c) ? c : [];
+}
+
+export function loadWish(): Set<number> {
+  const w = loadJson<number[]>(WISH_KEY, []);
+  return new Set(Array.isArray(w) ? w : []);
+}
+
+export function saveWish(wish: Set<number>): void {
+  try {
+    localStorage.setItem(WISH_KEY, JSON.stringify([...wish]));
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function applyUpdateToDb(
+  db: Database,
+  u: StockUpdate
+): { db: Database; isNew: boolean } {
+  const products = db.p.map((x) => ({ ...x }));
+  const updates = db.u.map((x) => ({ ...x }));
+  const tu = updates.find((x) => x.id === u.id);
+  let p =
+    u.pid != null
+      ? products.find((x) => x.id === u.pid)
+      : products.find((x) => x.cat !== 'Zoid Specials' && core(x.n) === core(u.name));
+  const isNew = !p;
+  if (!p) {
+    p = {
+      ...makeProduct(u.name, 'Jerseys', 'New season', Date.now(), u.league || 'Other'),
+      feat: false,
+      stock: false,
+      img: [],
+    };
+    products.push(p);
+  }
+  p.pre = false;
+  p.pub = true;
+  p.sq = { ...u.sizes };
+  const ins = SZ.filter((z) => (u.sizes[z] || 0) > 0).join(',');
+  p.ls = ins;
+  p.ps = ins;
+  if (tu) {
+    tu.st = 'Approved';
+    tu.done = Date.now();
+  }
+  return { db: { ...db, p: products, u: updates }, isNew };
+}

@@ -1,0 +1,550 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Icon } from '../components/Icons';
+import { Pic } from '../components/Pic';
+import { ProductRail } from '../components/ProductRail';
+import { TrustBadges } from '../components/TrustBadges';
+import { flyToCart, replayAnimation } from '../lib/effects';
+import { imgSrc, isPre, money, ok, sizes } from '../lib/format';
+import { kit, kitStyle } from '../lib/kits';
+import { feeFor } from '../lib/pricing';
+import type { Product, Settings } from '../types';
+
+interface ProductPageProps {
+  product: Product;
+  products: Product[];
+  settings: Settings;
+  wish: Set<number>;
+  onToggleWish: (id: number) => void;
+  onAddToCart: (args: {
+    product: Product;
+    size: string;
+    qty: number;
+    nm: string;
+    no: string;
+    pre: boolean;
+  }) => void;
+  onToast: (message: string, linkText?: string, linkHref?: string) => void;
+}
+
+export function ProductPage({
+  product,
+  products,
+  settings,
+  wish,
+  onToggleWish,
+  onAddToCart,
+  onToast,
+}: ProductPageProps) {
+  const pre = isPre(product);
+  const label = pre ? 'Pre-order now' : 'Add to cart';
+
+  const slides = useMemo(
+    () =>
+      [1, 2, 0].filter(
+        (i) =>
+          i === 2 ||
+          (i === 1
+            ? Boolean(imgSrc(product, 1))
+            : Boolean(imgSrc(product, 0)) && imgSrc(product, 0) !== imgSrc(product, 1))
+      ),
+    [product]
+  );
+
+  const availSizes = useMemo(() => sizes(product, ''), [product]);
+  const more = useMemo(
+    () => products.filter((x) => ok(x) && x.id !== product.id),
+    [products, product.id]
+  );
+  const kt = useMemo(() => kit(product), [product]);
+  const backStyle = useMemo(() => kitStyle(kt), [kt]);
+
+  const [size, setSize] = useState('');
+  const [sizeErr, setSizeErr] = useState(false);
+  const [qty, setQty] = useState(1);
+  const [customOn, setCustomOn] = useState(false);
+  const [nm, setNm] = useState('');
+  const [no, setNo] = useState('');
+  const [cur, setCur] = useState(0);
+  const [addedDone, setAddedDone] = useState(false);
+  const [floatText, setFloatText] = useState('');
+
+  const trackRef = useRef<HTMLDivElement>(null);
+  const backPicRef = useRef<HTMLDivElement>(null);
+  const szWrapRef = useRef<HTMLDivElement>(null);
+  const errRef = useRef<HTMLDivElement>(null);
+  const nmRef = useRef<HTMLInputElement>(null);
+  const timerRef = useRef<number | null>(null);
+  const scrollTimerRef = useRef<number | null>(null);
+  const holdRef = useRef(false);
+  const doneTimerRef = useRef<number | null>(null);
+
+  // Reset local state when navigating to a different product
+  useEffect(() => {
+    setSize('');
+    setSizeErr(false);
+    setQty(1);
+    setCustomOn(false);
+    setNm('');
+    setNo('');
+    setCur(0);
+    setAddedDone(false);
+    setFloatText('');
+    holdRef.current = false;
+    if (trackRef.current) trackRef.current.scrollLeft = 0;
+  }, [product.id, product.n]);
+
+  const stop = useCallback(() => {
+    if (timerRef.current != null) {
+      window.clearInterval(timerRef.current);
+      timerRef.current = null;
+    }
+  }, []);
+
+  const go = useCallback(
+    (k: number) => {
+      if (pre || !slides.length) return;
+      const next = (k + slides.length) % slides.length;
+      setCur(next);
+      const tr = trackRef.current;
+      if (!tr) return;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      tr.scrollTo({ left: tr.clientWidth * next, behavior: reduced ? 'auto' : 'smooth' });
+    },
+    [pre, slides.length]
+  );
+
+  const play = useCallback(() => {
+    stop();
+    if (pre || slides.length < 2) return;
+    timerRef.current = window.setInterval(() => {
+      setCur((prev) => {
+        const next = (prev + 1) % slides.length;
+        const tr = trackRef.current;
+        if (tr) {
+          const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+          tr.scrollTo({ left: tr.clientWidth * next, behavior: reduced ? 'auto' : 'smooth' });
+        }
+        return next;
+      });
+    }, 3000);
+  }, [pre, slides.length, stop]);
+
+  useEffect(() => {
+    play();
+    return () => {
+      stop();
+      if (scrollTimerRef.current != null) window.clearTimeout(scrollTimerRef.current);
+      if (doneTimerRef.current != null) window.clearTimeout(doneTimerRef.current);
+    };
+  }, [play, stop]);
+
+  const activeName = customOn ? nm.trim() : '';
+  const activeNo = customOn ? no : '';
+  const customFee = feeFor(activeName, activeNo, settings);
+
+  const updateFloat = useCallback(() => {
+    if (holdRef.current || pre) {
+      setFloatText('');
+      return;
+    }
+    const text = [activeName, activeNo].filter(Boolean).join(' ');
+    const el = backPicRef.current;
+    if (!text || !el) {
+      setFloatText('');
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    const seen = r.bottom > 90 && r.top < window.innerHeight - 110;
+    setFloatText(seen ? '' : text);
+  }, [activeName, activeNo, pre]);
+
+  useEffect(() => {
+    updateFloat();
+    window.addEventListener('scroll', updateFloat, { passive: true });
+    return () => window.removeEventListener('scroll', updateFloat);
+  }, [updateFloat]);
+
+  const onTrackScroll = () => {
+    if (scrollTimerRef.current != null) window.clearTimeout(scrollTimerRef.current);
+    scrollTimerRef.current = window.setTimeout(() => {
+      const tr = trackRef.current;
+      if (!tr || !tr.clientWidth) return;
+      setCur(Math.round(tr.scrollLeft / tr.clientWidth));
+    }, 90);
+  };
+
+  const handleJumpBack = () => {
+    holdRef.current = true;
+    setFloatText('');
+    go(1);
+    const el = backPicRef.current;
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      replayAnimation(el, 'anim-flash');
+    }
+    window.setTimeout(() => {
+      holdRef.current = false;
+      updateFloat();
+    }, 900);
+  };
+
+  const handleAdd = (btn: HTMLButtonElement) => {
+    if (!size) {
+      setSizeErr(true);
+      replayAnimation(errRef.current, 'shake');
+      szWrapRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      return;
+    }
+    if (customOn && !activeName && !activeNo) {
+      onToast('Add a name or number, or untick customization.');
+      nmRef.current?.focus();
+      return;
+    }
+    onAddToCart({ product, size, qty, nm: activeName, no: activeNo, pre });
+    flyToCart(btn);
+    setAddedDone(true);
+    if (doneTimerRef.current != null) window.clearTimeout(doneTimerRef.current);
+    doneTimerRef.current = window.setTimeout(() => setAddedDone(false), 1600);
+    onToast(pre ? 'Pre-order added to cart' : 'Added to cart', 'View cart', '#cart');
+  };
+
+  return (
+    <>
+      <a
+        className="mb-[14px] inline-flex items-center gap-[6px] rounded-full py-2 pl-[10px] pr-4 text-ink no-underline transition-[0.2s] hover:-translate-x-1 hover:bg-pill"
+        href="#catalog"
+      >
+        <Icon name="l" size={16} /> Back to catalog
+      </a>
+
+      <div className="mb-14 grid grid-cols-[1.1fr_1fr] items-center gap-[clamp(24px,6vw,72px)] max-[760px]:grid-cols-1">
+        {pre ? (
+          <div className="oosbig">
+            <span className="text-[clamp(22px,4vw,34px)] font-semibold uppercase tracking-[0.04em] text-ink">
+              Out of stock
+            </span>
+            <i className="justify-self-center whitespace-nowrap rounded-full bg-accent px-4 py-[6px] text-[13px] font-bold uppercase not-italic tracking-[0.05em] text-white">
+              Pre-order available
+            </i>
+          </div>
+        ) : (
+          <div className="relative min-w-0" id="ss">
+            <div
+              ref={trackRef}
+              id="sst"
+              onScroll={onTrackScroll}
+              onPointerDown={stop}
+              onTouchStart={stop}
+              onPointerUp={play}
+              onPointerCancel={play}
+              onTouchEnd={play}
+              className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain rounded-[8px]"
+            >
+              {slides.map((i) => (
+                <div key={i} className="min-w-0 flex-[0_0_100%] snap-center">
+                  <Pic
+                    ref={i === 2 ? backPicRef : undefined}
+                    product={product}
+                    index={i}
+                    className="!aspect-[1/1.1] w-full !rounded-[8px]"
+                  >
+                    {i === 2 && (
+                      <div className="print" id="pr" style={backStyle}>
+                        {activeName}
+                        <span>{activeNo}</span>
+                      </div>
+                    )}
+                  </Pic>
+                </div>
+              ))}
+            </div>
+            <button
+              type="button"
+              id="ssp"
+              aria-label="Previous photo"
+              onClick={() => {
+                go(cur - 1);
+                play();
+              }}
+              className="absolute left-[10px] top-[calc(50%-20px)] z-[3] grid h-10 min-h-0 w-10 place-items-center rounded-full border-0 bg-[#fffe] p-0 text-ink shadow-[0_2px_10px_#0003]"
+            >
+              <Icon name="l" size={18} />
+            </button>
+            <button
+              type="button"
+              id="ssn"
+              aria-label="Next photo"
+              onClick={() => {
+                go(cur + 1);
+                play();
+              }}
+              className="absolute right-[10px] top-[calc(50%-20px)] z-[3] grid h-10 min-h-0 w-10 place-items-center rounded-full border-0 bg-[#fffe] p-0 text-ink shadow-[0_2px_10px_#0003]"
+            >
+              <Icon name="r" size={18} />
+            </button>
+            <div
+              className="mt-3 flex items-center justify-center gap-2"
+              role="group"
+              aria-label="Choose photo"
+            >
+              {slides.map((_t, k) => (
+                <button
+                  key={k}
+                  type="button"
+                  aria-label={`Show photo ${k + 1}`}
+                  onClick={() => {
+                    go(k);
+                    play();
+                  }}
+                  className={`dot-hit relative h-[9px] min-h-0 rounded-full border-0 p-0 transition-[0.25s] ${
+                    cur === k ? 'w-[26px] bg-ink' : 'w-[9px] bg-[#c9c4b8]'
+                  }`}
+                />
+              ))}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <span
+            className={`mb-3 inline-block rounded-full px-3 py-1 text-[12px] ${
+              pre
+                ? 'bg-accent font-bold uppercase tracking-[0.05em] text-white'
+                : 'bg-pill'
+            }`}
+          >
+            {pre ? 'Pre-order available' : product.season || product.cat}
+          </span>
+          <h1 className="mb-[10px] text-[clamp(28px,4vw,38px)] font-medium leading-[1.15] tracking-[-0.02em]">
+            {product.n}
+          </h1>
+          <div className="mb-[14px] text-[20px]">{money(product.price)}</div>
+          {pre ? (
+            <div className="mb-[18px] rounded-[10px] border border-l-[5px] border-accent bg-white px-[14px] py-3 text-mut">
+              <b className="mb-[2px] block text-accent">Out of stock right now</b>
+              You can pre-order this jersey. Pick your size, add your name and number if you like,
+              then send your pre-order on WhatsApp. We will confirm as soon as it arrives.
+            </div>
+          ) : (
+            <p className="mb-[22px] max-w-[30em] text-mut">
+              Pick your size, then send your order on WhatsApp. Tick customization if you want your
+              own name and number on the back.
+            </p>
+          )}
+
+          <label>Size:</label>
+          <div
+            ref={szWrapRef}
+            id="szs"
+            className={`flex flex-wrap gap-2 ${sizeErr ? 'sz-need' : ''}`}
+          >
+            {availSizes.length
+              ? availSizes.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => {
+                      setSize(s);
+                      setSizeErr(false);
+                    }}
+                    className={`min-w-[54px] rounded-[6px] text-[13px] ${size === s ? 'z-on' : ''}`}
+                  >
+                    {s}
+                  </button>
+                ))
+              : 'Sold out'}
+          </div>
+          <div
+            ref={errRef}
+            id="serr"
+            hidden={!sizeErr}
+            role="alert"
+            className="my-3 rounded-[10px] bg-accent px-4 py-[14px] text-[16px] font-bold text-white"
+          >
+            Please pick a size first.
+          </div>
+
+          <details className="my-[14px] border-y border-line py-[10px]">
+            <summary className="cursor-pointer font-medium">
+              Size chart (sample, chest in inches)
+            </summary>
+            S 36–38, M 38–40, L 40–42, XL 42–44, XXL 44–46
+          </details>
+
+          <label
+            htmlFor="cz"
+            className="mb-[14px] mt-1 flex cursor-pointer items-start gap-3 rounded-[12px] border border-line bg-white p-[14px]"
+          >
+            <input
+              type="checkbox"
+              id="cz"
+              checked={customOn}
+              onChange={(e) => {
+                const checked = e.target.checked;
+                setCustomOn(checked);
+                if (checked) {
+                  go(1);
+                  play();
+                  window.requestAnimationFrame(() => nmRef.current?.focus({ preventScroll: true }));
+                }
+              }}
+              className="m-[2px_0_0] h-5 w-5 flex-none accent-[#8a0303]"
+            />
+            <span>
+              <b className="block font-semibold">Customize this jersey</b>
+              <small className="mt-[2px] block font-normal text-mut">
+                Add your name and number on the back (+{money(+settings.cb)}). Name only is{' '}
+                {money(+settings.cn)}.
+              </small>
+            </span>
+          </label>
+
+          {customOn && (
+            <div id="czf">
+              <label htmlFor="nm">Name and number on the back</label>
+              <div className="mb-4 grid grid-cols-[1fr_96px] gap-[10px]">
+                <input
+                  ref={nmRef}
+                  id="nm"
+                  maxLength={12}
+                  value={nm}
+                  placeholder="Name"
+                  aria-label="Name on back"
+                  autoComplete="off"
+                  onFocus={() => {
+                    go(1);
+                    stop();
+                  }}
+                  onBlur={play}
+                  onChange={(e) => setNm(e.target.value)}
+                  className="m-0"
+                />
+                <input
+                  id="no"
+                  inputMode="numeric"
+                  maxLength={2}
+                  value={no}
+                  placeholder="No."
+                  aria-label="Number on back"
+                  autoComplete="off"
+                  onFocus={() => {
+                    go(1);
+                    stop();
+                  }}
+                  onBlur={play}
+                  onChange={(e) => setNo(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                  className="m-0 text-center"
+                />
+              </div>
+              <p className="mb-1 mt-[-2px] flex items-center gap-2 text-[13px] text-mut">
+                {kt.c && (
+                  <i
+                    className="h-[14px] w-[14px] flex-none rounded-full border border-[#0003]"
+                    style={{ background: kt.c }}
+                  />
+                )}
+                Lettering style: {kt.l}
+              </p>
+            </div>
+          )}
+
+          {customFee > 0 && (
+            <div className="mb-[14px] mt-[-4px] rounded-[10px] bg-bg px-[14px] py-[10px] text-[14px] text-mut">
+              Jersey {money(product.price)} + customization {money(customFee)} ={' '}
+              <b className="text-ink">{money(product.price + customFee)}</b> each
+            </div>
+          )}
+
+          <label>How many jerseys?</label>
+          <div
+            className="inline-flex items-center gap-[6px] rounded-[12px] border border-line bg-white p-1"
+            role="group"
+            aria-label="Number of jerseys"
+          >
+            <button
+              type="button"
+              id="qm"
+              aria-label="Fewer jerseys"
+              disabled={qty <= 1}
+              onClick={() => setQty((v) => Math.max(1, v - 1))}
+              className="z-ib grid min-h-[42px] w-[42px] place-items-center rounded-[9px] p-0 text-[20px] hover:bg-ink hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:!transform-none disabled:hover:!bg-transparent disabled:hover:!text-inherit disabled:hover:!shadow-none"
+            >
+              −
+            </button>
+            <output
+              id="qv"
+              aria-live="polite"
+              className="min-w-[40px] text-center text-[17px] font-semibold"
+            >
+              {qty}
+            </output>
+            <button
+              type="button"
+              id="qp"
+              aria-label="More jerseys"
+              disabled={qty >= 10}
+              onClick={() => setQty((v) => Math.min(10, v + 1))}
+              className="z-ib grid min-h-[42px] w-[42px] place-items-center rounded-[9px] p-0 text-[20px] hover:bg-ink hover:text-white disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:!transform-none disabled:hover:!bg-transparent disabled:hover:!text-inherit disabled:hover:!shadow-none"
+            >
+              +
+            </button>
+          </div>
+
+          <div className="mb-[26px] mt-[18px] flex gap-[10px] max-[760px]:sticky max-[760px]:bottom-0 max-[760px]:z-[3] max-[760px]:mb-2 max-[760px]:bg-bg max-[760px]:py-3">
+            <button
+              type="button"
+              id="add"
+              onClick={(e) => handleAdd(e.currentTarget)}
+              className={`inline-flex min-h-[50px] flex-1 items-center justify-center gap-2 border-ink bg-ink font-medium text-white hover:bg-black ${
+                addedDone ? 'done' : ''
+              }`}
+            >
+              <Icon name={addedDone ? 'ok' : 'b'} size={18} />{' '}
+              {addedDone ? (pre ? 'Pre-order added' : 'Added to cart') : label}
+            </button>
+            {!product.v && (
+              <button
+                type="button"
+                aria-label="Save"
+                aria-pressed={wish.has(product.id)}
+                onClick={() => onToggleWish(product.id)}
+                className={`grid w-[50px] place-items-center p-0 ${
+                  wish.has(product.id) ? 'liked' : ''
+                }`}
+              >
+                <Icon name="h" size={18} />
+              </button>
+            )}
+          </div>
+
+          <TrustBadges />
+        </div>
+      </div>
+
+      {floatText && (
+        <button
+          type="button"
+          id="pvn"
+          onClick={handleJumpBack}
+          className="anim-rise fixed bottom-[calc(24px+env(safe-area-inset-bottom,0px))] left-0 right-0 z-[8] mx-auto flex min-h-[46px] w-max max-w-[min(92vw,420px)] items-center gap-[10px] rounded-[12px] border-0 border-l-4 border-[#c01414] bg-ink px-4 py-0 text-white shadow-[0_14px_30px_#0004] hover:bg-black max-[760px]:bottom-[calc(92px+env(safe-area-inset-bottom,0px))]"
+        >
+          <Icon name="up" size={16} />
+          <span className="overflow-hidden text-ellipsis whitespace-nowrap">
+            View{' '}
+            <b className="inline-block max-w-[9em] overflow-hidden text-ellipsis align-bottom font-semibold">
+              {floatText}
+            </b>{' '}
+            on the jersey
+          </span>
+        </button>
+      )}
+
+      <ProductRail
+        items={more}
+        title="You may also like"
+        wish={wish}
+        onToggleWish={onToggleWish}
+      />
+    </>
+  );
+}
