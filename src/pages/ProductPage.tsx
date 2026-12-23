@@ -367,82 +367,159 @@ export function ProductPage({
             S 36–38, M 38–40, L 40–42, XL 42–44, XXL 44–46
           </details>
 
-          <label
-            htmlFor="cz"
-            className="mb-[14px] mt-1 flex cursor-pointer items-start gap-3 rounded-[12px] border border-line bg-white p-[14px]"
+          <div
+            className={`my-[18px] overflow-hidden rounded-[18px] border transition-all duration-300 ${
+              customOn
+                ? 'border-ink bg-ink shadow-[0_16px_34px_rgba(28,33,30,0.22)]'
+                : 'cust-highlight border-[#3a1d1d] shadow-[0_10px_24px_rgba(28,33,30,0.14)] hover:-translate-y-0.5 hover:border-accent hover:shadow-[0_16px_32px_rgba(138,3,3,0.24)]'
+            }`}
           >
-            <input
-              type="checkbox"
-              id="cz"
-              checked={customOn}
-              onChange={(e) => {
-                const checked = e.target.checked;
-                setCustomOn(checked);
-                if (checked) {
-                  go(1);
-                  play();
-                  window.requestAnimationFrame(() => nmRef.current?.focus({ preventScroll: true }));
-                }
-              }}
-              className="m-[2px_0_0] h-5 w-5 flex-none accent-[#8a0303]"
-            />
-            <span>
-              <b className="block font-semibold">Customize this jersey</b>
-              <small className="mt-[2px] block font-normal text-mut">
-                Add your name and number on the back (+{money(+settings.cb)}). Name only is{' '}
-                {money(+settings.cn)}.
-              </small>
-            </span>
-          </label>
+            <label
+              htmlFor="cz"
+              className="relative z-[1] m-0 flex cursor-pointer items-center gap-3.5 p-4 font-normal text-white"
+            >
+              <input
+                type="checkbox"
+                id="cz"
+                checked={customOn}
+                onChange={(e) => {
+                  const checked = e.target.checked;
+                  setCustomOn(checked);
+                  if (checked) {
+                    go(1);
+                    play();
+                    window.requestAnimationFrame(() => nmRef.current?.focus({ preventScroll: true }));
+                  }
+                }}
+                className="sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={`relative grid h-12 w-12 flex-none place-items-center rounded-[13px] transition-all duration-300 ${
+                  customOn
+                    ? 'scale-105 bg-accent text-white shadow-[0_6px_16px_rgba(138,3,3,0.5)]'
+                    : 'bg-white/12 text-white ring-1 ring-white/20'
+                }`}
+              >
+                <svg
+                  viewBox="0 0 64 64"
+                  className="h-8 w-8"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.8"
+                  strokeLinejoin="round"
+                >
+                  <path d="M21 10 9 18l-4 13 9 5 4-6v24h28V30l4 6 9-5-4-13-12-8q-11 9-22 0Z" />
+                  <text
+                    x="32"
+                    y="43"
+                    textAnchor="middle"
+                    fill="currentColor"
+                    stroke="none"
+                    fontFamily="Oswald, Impact, sans-serif"
+                    fontSize="20"
+                    fontWeight="700"
+                  >
+                    10
+                  </text>
+                </svg>
+              </span>
+              <span className="min-w-0 flex-1">
+                <b className="mb-0.5 block font-poppins text-[17px] font-bold leading-tight tracking-[-0.01em] text-white">
+                  Customize this jersey
+                </b>
+                <span className="mb-2 block text-[12.5px] leading-snug text-[#e8e3dc]">
+                  Add your own name &amp; number — see it live on the back.
+                </span>
+                <span className="flex flex-wrap gap-1.5 text-[11.5px]">
+                  <span className="rounded-full bg-accent px-2.5 py-[3px] font-semibold text-white">
+                    Name + No. +{money(+settings.cb)}
+                  </span>
+                  <span className="rounded-full bg-white/12 px-2.5 py-[3px] font-medium text-[#f4f2ee] ring-1 ring-white/20">
+                    Name only +{money(+settings.cn)}
+                  </span>
+                </span>
+              </span>
+              {/* Crisp animated toggle switch */}
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-7 w-12 flex-none items-center rounded-full p-1 transition-colors duration-300 ${
+                  customOn ? 'bg-accent' : 'bg-white/25'
+                }`}
+              >
+                <span
+                  className={`h-5 w-5 rounded-full bg-white shadow-sm transition-transform duration-300 ease-out ${
+                    customOn ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </span>
+            </label>
 
-          {customOn && (
-            <div id="czf">
-              <label htmlFor="nm">Name and number on the back</label>
-              <div className="mb-4 grid grid-cols-[1fr_96px] gap-[10px]">
-                <input
-                  ref={nmRef}
-                  id="nm"
-                  maxLength={14}
-                  value={nm}
-                  placeholder="Name"
-                  aria-label="Name on back"
-                  autoComplete="off"
-                  onFocus={() => {
-                    go(1);
-                    stop();
-                  }}
-                  onBlur={play}
-                  onChange={(e) => setNm(e.target.value)}
-                  className="m-0"
-                />
-                <input
-                  id="no"
-                  inputMode="numeric"
-                  maxLength={2}
-                  value={no}
-                  placeholder="No."
-                  aria-label="Number on back"
-                  autoComplete="off"
-                  onFocus={() => {
-                    go(1);
-                    stop();
-                  }}
-                  onBlur={play}
-                  onChange={(e) => setNo(e.target.value.replace(/\D/g, '').slice(0, 2))}
-                  className="m-0 text-center"
-                />
-              </div>
-              <p className="mb-1 mt-[-2px] flex items-center gap-2 text-[13px] text-mut">
-                {kt.c && (
-                  <i
-                    className="h-[14px] w-[14px] flex-none rounded-full border border-[#0003]"
-                    style={{ background: kt.c }}
+            {customOn && (
+              <div
+                id="czf"
+                className="anim-ddin relative z-[1] border-t border-white/10 bg-white px-4 pb-4 pt-3.5 text-ink"
+              >
+                <div className="mb-2.5 flex items-center justify-between gap-2">
+                  <label htmlFor="nm" className="m-0 text-[13px] font-semibold text-ink">
+                    Enter your name &amp; number
+                  </label>
+                  <button
+                    type="button"
+                    onClick={handleJumpBack}
+                    className="btn-arrow min-h-[30px] rounded-full border-0 bg-ink px-3.5 py-1 text-[11px] font-semibold text-white hover:bg-accent"
+                  >
+                    See back ↑
+                  </button>
+                </div>
+                <div className="mb-3 grid grid-cols-[1fr_96px] gap-[10px]">
+                  <input
+                    ref={nmRef}
+                    id="nm"
+                    maxLength={14}
+                    value={nm}
+                    placeholder="e.g. OLABANJO"
+                    aria-label="Name on back"
+                    autoComplete="off"
+                    onFocus={() => {
+                      go(1);
+                      stop();
+                    }}
+                    onBlur={play}
+                    onChange={(e) => setNm(e.target.value)}
+                    className="m-0 border-line bg-bg/50 font-semibold uppercase tracking-[0.05em] focus:bg-white"
                   />
-                )}
-                Lettering style: {kt.l}
-              </p>
-            </div>
-          )}
+                  <input
+                    id="no"
+                    inputMode="numeric"
+                    maxLength={2}
+                    value={no}
+                    placeholder="10"
+                    aria-label="Number on back"
+                    autoComplete="off"
+                    onFocus={() => {
+                      go(1);
+                      stop();
+                    }}
+                    onBlur={play}
+                    onChange={(e) => setNo(e.target.value.replace(/\D/g, '').slice(0, 2))}
+                    className="m-0 border-line bg-bg/50 text-center font-oswald text-[19px] font-semibold tracking-wider focus:bg-white"
+                  />
+                </div>
+                <p className="m-0 flex items-center gap-2 text-[12px] text-mut">
+                  {kt.c && (
+                    <i
+                      className="h-[14px] w-[14px] flex-none rounded-full border border-[#0003]"
+                      style={{ background: kt.c }}
+                    />
+                  )}
+                  <span>
+                    Club lettering style: <b className="font-medium text-ink">{kt.l}</b>
+                  </span>
+                </p>
+              </div>
+            )}
+          </div>
 
           {customFee > 0 && (
             <div className="mb-[14px] mt-[-4px] rounded-[10px] bg-bg px-[14px] py-[10px] text-[14px] text-mut">

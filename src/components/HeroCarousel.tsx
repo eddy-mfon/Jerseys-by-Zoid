@@ -12,7 +12,7 @@ interface HeroCarouselProps {
   onQuickSearch: (term: string) => void;
 }
 
-const SLIDE_COUNT = 5;
+const SLIDE_COUNT = 4;
 
 export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarouselProps) {
   const trackRef = useRef<HTMLDivElement>(null);
@@ -25,8 +25,6 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
       products.find((p) => re.test(p.n) && /Home/.test(p.n) && ok(p));
     return [/Paris/, /Brighton/, /Bodo/].map(findHome).filter((p): p is Product => Boolean(p));
   }, [products]);
-
-  const inStockCount = useMemo(() => products.filter(ok).length, [products]);
 
   const stop = useCallback(() => {
     if (timerRef.current != null) {
@@ -140,34 +138,10 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
           </div>
         </div>
 
-        {/* Slide 2: Welcome (text only — never paired with logo mark) */}
-        <div className={`zhs-s2 ${slideBase}`}>
-          <div className="relative z-[1] min-w-0 max-w-[520px]">
-            <Eyebrow text="Welcome" />
-            <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
-              We are zoid, your reliable jersey plug
-            </h2>
-            <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
-              {inStockCount} jerseys from clubs and countries you love. Pick one, tap order, and we
-              sort the rest on WhatsApp.
-            </p>
-          </div>
-          <div
-            className="relative z-[1] grid h-[156px] w-[156px] flex-none place-items-center rounded-full bg-[#ffffff12] shadow-[0_0_0_1px_#ffffff26,0_0_90px_#8a030399] max-[700px]:h-[92px] max-[700px]:w-[92px] max-[700px]:self-end"
-            aria-hidden="true"
-          >
-            <Icon
-              name="b"
-              size={64}
-              className="h-[64px] w-[64px] stroke-[1.3] text-white max-[700px]:h-[38px] max-[700px]:w-[38px]"
-            />
-          </div>
-        </div>
-
-        {/* Slide 3: Make it yours */}
+        {/* Slide 2: Custom print */}
         <div className={`zhs-s3 ${slideBase}`}>
           <div className="relative z-[1] min-w-0 max-w-[520px] max-[700px]:max-w-[56%]">
-            <Eyebrow text="Make it yours" />
+            <Eyebrow text="Custom print" />
             <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
               Put your name and number on it
             </h2>

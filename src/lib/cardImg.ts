@@ -286,3 +286,212 @@ export async function generateCardImg(
 
   return cv.toDataURL('image/png');
 }
+
+/**
+ * Generates the limited-detail SUPPLIER delivery card PNG.
+ * Strictly includes ONLY:
+ * - Zoid logo mark + Order number
+ * - Destination location (where the parcel is going)
+ * - For each jersey: jersey image (with live back print if customized), jersey name, size/qty,
+ *   and customization name/number (if any).
+ * Never includes prices, fees, totals, customer email, or customer phone.
+ */
+export async function generateSupplierCardImg(
+  no: string,
+  snap: CartLine[],
+  destination: string,
+  products: Product[],
+  modeLabel?: string
+): Promise<string> {
+  const getP = (c: CartLine): Product | undefined => products.find((p) => p.id === c.id);
+
+  const measureCv = document.createElement('canvas');
+  const mctx = measureCv.getContext('2d')!;
+  const W = 900;
+  const PAD = 64;
+  const VALUE_X = 230;
+  const VALUE_MAX_W = W - PAD - VALUE_X;
+  const F = (w: number, s: number) => `${w} ${s}px Inter,Arial,sans-serif`;
+
+  const locValue = destination || 'Confirm on WhatsApp';
+  mctx.font = F(600, 21);
+  const locLines = wrapLines(mctx, locValue, VALUE_MAX_W);
+  const locHeight = Math.max(1, locLines.length) * 30 + (modeLabel ? 44 : 18);
+
+  const itemHeights = snap.map((c) => (c.x ? 210 : 148));
+  const itemsTotalH = itemHeights.reduce((a, b) => a + b, 0);
+
+  const H = 160 + 36 + locHeight + 44 + itemsTotalH + 74;
+
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const x = cv.getContext('2d')!;
+
+  const rr = (a: number, b: number, w: number, h: number, r: number, f: string) => {
+    x.beginPath();
+    if (x.roundRect) {
+      x.roundRect(a, b, w, h, r);
+    } else {
+      x.rect(a, b, w, h);
+    }
+    x.fillStyle = f;
+    x.fill();
+  };
+
+  const t = (
+    s: string,
+    a: number,
+    b: number,
+    f: string,
+    c: string,
+    al: CanvasTextAlign = 'left'
+  ) => {
+    x.font = f;
+    x.fillStyle = c;
+    x.textAlign = al;
+    x.fillText(s, a, b);
+  };
+
+  const ln = (y: number) => {
+    x.save();
+    x.setLineDash([8, 8]);
+    x.strokeStyle = '#b9b4a8';
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(PAD, y);
+    x.lineTo(W - PAD, y);
+    x.stroke();
+    x.restore();
+  };
+
+  const ims = await Promise.all(
+    snap.map(
+      (c) =>
+        new Promise<{ img: HTMLImageElement | null; url: string }>((resolve) => {
+          const pp = getP(c);
+          const u = pp ? imgSrc(pp, c.x ? 1 : 0) : '';
+          if (!u) return resolve({ img: null, url: '' });
+          const i = new Image();
+          i.onload = () => resolve({ img: i, url: u });
+          i.onerror = () => resolve({ img: null, url: u });
+          i.src = u;
+        })
+    )
+  );
+
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore font loading failures
+    }
+  }
+
+  rr(0, 0, W, H, 0, '#f4f2ee');
+  rr(30, 30, W - 60, H - 60, 24, '#fff');
+
+  if (typeof Path2D !== 'undefined') {
+    x.save();
+    x.translate(PAD, 60);
+    const scale = 58 / 72;
+    x.scale(scale, scale);
+    x.fillStyle = '#1c211e';
+    x.fill(new Path2D(LOGOP), 'evenodd');
+    x.restore();
+  }
+  t('SUPPLIER DISPATCH CARD', W - PAD, 82, F(600, 16), '#6b6e68', 'right');
+  t(`Order ${no}`, W - PAD, 114, F(700, 26), '#8a0303', 'right');
+
+  let y = 148;
+  ln(y);
+  y += 38;
+
+  // Destination location ONLY
+  t('Deliver to', PAD, y, F(500, 18), '#6b6e68');
+  x.font = F(600, 21);
+  x.fillStyle = '#1c211e';
+  x.textAlign = 'left';
+  locLines.forEach((line, li) => {
+    x.fillText(line, VALUE_X, y + li * 30);
+  });
+  let nextY = y + locLines.length * 30;
+  if (modeLabel) {
+    t(modeLabel, VALUE_X, nextY + 4, F(500, 16), '#8a0303');
+    nextY += 26;
+  }
+  y = nextY + 18;
+
+  ln(y);
+  y += 34;
+
+  // Items — strictly jersey picture, name, size/qty, and customization name/number
+  snap.forEach((c, i) => {
+    const cu = Boolean(c.x);
+    const S = cu ? 176 : 120;
+    const rh = itemHeights[i];
+    const pp = getP(c);
+    rr(PAD, y, S, S, 14, '#ebe8e1');
+
+    const loaded = ims[i];
+    const imageRect = loaded.img
+      ? getContainedRect(S, S, loaded.img.width, loaded.img.height)
+      : { x: 0, y: 0, width: S, height: S };
+
+    if (loaded.img) {
+      x.save();
+      x.globalCompositeOperation = 'multiply';
+      x.drawImage(
+        loaded.img,
+        PAD + imageRect.x,
+        y + imageRect.y,
+        imageRect.width,
+        imageRect.height
+      );
+      x.restore();
+    }
+
+    if (cu && pp) {
+      const [nm, num] = nn(c);
+      drawJerseyBackPrintOnCanvas(
+        x,
+        {
+          x: PAD + imageRect.x,
+          y: y + imageRect.y,
+          width: imageRect.width,
+          height: imageRect.height,
+        },
+        loaded.url || undefined,
+        nm,
+        num,
+        kit(pp),
+        pp.lt || !loaded.url
+      );
+    }
+
+    const tx = PAD + S + 28;
+    const title = pp ? pp.n : `Jersey #${c.id}`;
+    const nameLines = wrapLines(x, title, W - PAD - tx);
+    t(nameLines[0] || title, tx, y + 36, F(700, 23), '#1c211e');
+    if (nameLines[1]) {
+      t(nameLines[1], tx, y + 66, F(700, 23), '#1c211e');
+    }
+    const metaY = y + (nameLines[1] ? 102 : 72);
+    t(`Size ${c.size}  ·  Qty ${c.qty}`, tx, metaY, F(600, 19), '#6b6e68');
+
+    if (cu) {
+      const [nm, num] = nn(c);
+      rr(tx, metaY + 20, Math.min(W - PAD - tx, 380), 54, 12, '#fff3f3');
+      t('CUSTOM PRINT', tx + 16, metaY + 41, F(700, 12), '#8a0303');
+      const printLabel = [nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join('  ');
+      t(printLabel || c.x, tx + 16, metaY + 65, F(700, 19), '#1c211e');
+    }
+
+    y += rh;
+  });
+
+  ln(y);
+  t('Prepare & dispatch jersey(s) to the location above.', W / 2, y + 40, F(500, 16), '#6b6e68', 'center');
+
+  return cv.toDataURL('image/png');
+}

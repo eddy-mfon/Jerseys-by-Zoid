@@ -125,29 +125,35 @@ function DeliveryCardView({
     }
   };
 
-  const fallbackShare = () => {
-    window.open(waUrl, '_blank', 'noopener');
-    if (cardUrl) downloadDataUrl(cardUrl);
-    setShowModal(true);
+  const navWithShare = navigator as Navigator & {
+    canShare?: (data: ShareData) => boolean;
   };
+  const canShareFile = Boolean(
+    cardFile && typeof navWithShare.canShare === 'function' && navWithShare.canShare({ files: [cardFile] })
+  );
 
   const handleWhatsApp = () => {
-    const nav = navigator as Navigator & {
-      canShare?: (data: ShareData) => boolean;
-    };
-    if (cardFile && nav.canShare && nav.canShare({ files: [cardFile] })) {
-      navigator
-        .share({
-          files: [cardFile],
-          text: waMessage,
-        })
-        .catch((e: unknown) => {
-          const err = e as { name?: string };
-          if (!err || err.name !== 'AbortError') fallbackShare();
-        });
+    // Open WhatsApp directly on both mobile and desktop (avoid hijacking into the OS share sheet).
+    window.open(waUrl, '_blank', 'noopener');
+    setShowModal(true);
+    if (cardUrl) {
+      window.setTimeout(() => downloadDataUrl(cardUrl), 250);
+    }
+  };
+
+  const handleShareCard = () => {
+    if (!cardFile || !canShareFile) {
+      handleDownload();
       return;
     }
-    fallbackShare();
+    navigator
+      .share({
+        files: [cardFile],
+        text: waMessage,
+      })
+      .catch(() => {
+        // user dismissed share sheet
+      });
   };
 
   const k = Math.min(snap.length, 4);
@@ -308,9 +314,9 @@ function DeliveryCardView({
         </button>
       </div>
       <p className="mt-[14px] text-[13px] text-mut">
-        On a phone, pick WhatsApp in the share sheet and your delivery card attaches automatically.
-        On a computer it downloads, then you attach it in the chat. You can also send it to{' '}
-        <b className="text-ink">+{num}</b>.
+        Tapping the button opens your WhatsApp chat with <b className="text-ink">+{num}</b> right
+        away with your order details filled in, and saves your delivery card so you can attach it
+        in the chat.
       </p>
 
       {showModal && (
@@ -357,6 +363,15 @@ function DeliveryCardView({
                 >
                   <Icon name="dn" size={18} /> Download delivery card again
                 </button>
+                {canShareFile && (
+                  <button
+                    type="button"
+                    onClick={handleShareCard}
+                    className="mt-2 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-white text-[14px] font-medium text-ink"
+                  >
+                    Share card image via apps
+                  </button>
+                )}
                 <p className="px-[18px] pb-0 pt-[10px] text-center text-mut">
                   Can&apos;t download? Press and hold the card, then save the image.
                 </p>
@@ -746,23 +761,35 @@ export function CartPage({
                 <option value="">Select a GUO terminal</option>
                 {guoList.map((t) => {
                   const val = formatTerminalLabel(t);
+                  const isNearby = t.state.toLowerCase() !== ps.toLowerCase();
                   return (
                     <option key={t.id} value={val}>
-                      {t.name}
+                      {isNearby ? `${t.name} (${t.state})` : t.name}
                     </option>
                   );
                 })}
               </select>
               {selected && (
                 <p className="mb-2 mt-[-4px] rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut">
-                  <b className="block text-ink">{selected.name}</b>
+                  <b className="block text-ink">
+                    {selected.name}
+                    {selected.state.toLowerCase() !== ps.toLowerCase()
+                      ? ` · Regional hub (${selected.state})`
+                      : ''}
+                  </b>
                   <span>{selected.address}</span>
                 </p>
               )}
+              {guoList.every((t) => t.state.toLowerCase() !== ps.toLowerCase()) && (
+                <small className="mb-1 block text-mut">
+                  Showing nearest official GUO regional hubs serving {ps}. We will confirm the
+                  exact pickup point with you on WhatsApp before dispatch.
+                </small>
+              )}
               {guoList.some((t) => t.isPlaceholder) && (
                 <small className="block text-mut">
-                  Placeholder GUO terminal shown — we will confirm the exact GUO terminal and
-                  address with you on WhatsApp before dispatch.
+                  We will confirm the exact GUO terminal bay and address with you on WhatsApp
+                  before dispatch.
                 </small>
               )}
             </>

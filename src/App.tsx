@@ -5,6 +5,7 @@ import { QuickViewModal } from './components/QuickViewModal';
 import { SearchModal } from './components/SearchModal';
 import { Toast, type ToastState } from './components/Toast';
 import { navigateHash, useHash } from './hooks/useHashRoute';
+import { destOf, modeName } from './lib/delivery';
 import { spawnRipple, triggerBump } from './lib/effects';
 import { pendCount } from './lib/format';
 import { core, resolvePreProduct } from './lib/search';
@@ -189,6 +190,12 @@ export function App() {
             deliveryFee: fee,
             total,
             distKm: distKm ?? null,
+            items: snap.map((c) => ({ ...c })),
+            customerName: d.n || '',
+            customerPhone: d.ph || '',
+            destination: destOf(d),
+            mode: modeName(d),
+            createdAt: Date.now(),
           },
           ...prev.o,
         ],
@@ -431,7 +438,7 @@ export function App() {
         cartCount={cartCount}
         onOpenSearch={() => setSearchOpen(true)}
       />
-      <main id="app" className="m-auto min-h-[70vh] max-w-[1180px] px-[5%] pb-14 pt-6">
+      <main id="app" className="m-auto min-h-[70vh] max-w-[1280px] px-[5%] pb-14 pt-6">
         {quotaWarn && (
           <p className="mb-3 rounded-[12px] border border-line bg-white p-4" role="status">
             Storage is full. Use fewer or smaller photos.

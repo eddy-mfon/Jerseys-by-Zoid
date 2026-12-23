@@ -19,6 +19,7 @@ const config: Config = {
       },
       fontFamily: {
         sans: ['Inter', 'system-ui', 'Arial', 'sans-serif'],
+        poppins: ['Poppins', 'Inter', 'system-ui', 'Arial', 'sans-serif'],
         oswald: ['Oswald', 'Anton', 'Impact', 'sans-serif'],
         mono: ['ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
       },

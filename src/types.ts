@@ -7,7 +7,7 @@ export type OrderStatus = 'New' | 'Paid' | 'Processing' | 'Delivered';
 export type UpdateStatus = 'Pending' | 'Approved' | 'Rejected';
 export type Role = '' | 'admin' | 'supplier';
 export type AdminTab = 'Orders' | 'Updates' | 'Products' | 'Stock' | 'Settings';
-export type SupplierTab = 'Your jerseys' | 'Add new jersey' | 'History';
+export type SupplierTab = 'Your jerseys' | 'Orders' | 'Add new jersey' | 'History';
 export type SizeCode = 'S' | 'M' | 'L' | 'XL' | 'XXL';
 
 export interface Product {
@@ -45,6 +45,12 @@ export interface Order {
   deliveryFee?: number;
   total?: number;
   distKm?: number | null;
+  items?: CartLine[];
+  customerName?: string;
+  customerPhone?: string;
+  destination?: string;
+  mode?: string;
+  createdAt?: number;
 }
 
 export interface StockUpdate {
