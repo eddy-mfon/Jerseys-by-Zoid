@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HIMG } from '../data/assets';
 import { money, ok } from '../lib/format';
-import { Icon, ZoidLogoMark } from './Icons';
+import { Icon } from './Icons';
+import { JerseyBackPrint } from './JerseyBackPrint';
 import { Pic } from './Pic';
 import type { Product, Settings } from '../types';
 
@@ -85,7 +86,6 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
         center ? 'justify-center' : ''
       }`}
     >
-      <ZoidLogoMark className="h-[14px] w-auto flex-none" />
       {text}
     </small>
   );
@@ -97,7 +97,7 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
     <section
       className="relative mb-[22px] overflow-hidden rounded-[16px] bg-ink text-white"
       aria-roledescription="carousel"
-      aria-label="Zoid news"
+      aria-label="zoid news"
     >
       <div
         ref={trackRef}
@@ -133,19 +133,19 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
               <Pic
                 key={p.id}
                 product={p}
-                index={1}
+                index={0}
                 className="!aspect-[1/1.1] !w-[96px] !rounded-[12px] !bg-bg max-[700px]:!w-[76px]"
               />
             ))}
           </div>
         </div>
 
-        {/* Slide 2: Welcome */}
+        {/* Slide 2: Welcome (text only — never paired with logo mark) */}
         <div className={`zhs-s2 ${slideBase}`}>
           <div className="relative z-[1] min-w-0 max-w-[520px]">
             <Eyebrow text="Welcome" />
             <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
-              We are Zoid, your reliable jersey plug
+              We are zoid, your reliable jersey plug
             </h2>
             <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
               {inStockCount} jerseys from clubs and countries you love. Pick one, tap order, and we
@@ -156,7 +156,11 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
             className="relative z-[1] grid h-[156px] w-[156px] flex-none place-items-center rounded-full bg-[#ffffff12] shadow-[0_0_0_1px_#ffffff26,0_0_90px_#8a030399] max-[700px]:h-[92px] max-[700px]:w-[92px] max-[700px]:self-end"
             aria-hidden="true"
           >
-            <ZoidLogoMark className="h-[82px] w-auto flex-none text-white max-[700px]:h-[46px]" />
+            <Icon
+              name="b"
+              size={64}
+              className="h-[64px] w-[64px] stroke-[1.3] text-white max-[700px]:h-[38px] max-[700px]:w-[38px]"
+            />
           </div>
         </div>
 
@@ -174,8 +178,12 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
           </div>
           <div className="zbk" aria-hidden="true">
             <img src={HIMG.mb} alt="" />
-            <b className="zbn">Treasure</b>
-            <b className="zbd">19</b>
+            <JerseyBackPrint
+              imageUrl={HIMG.mb}
+              name="Treasure"
+              number="19"
+              kit={{ c: '#1c2c5b', f: 'Oswald', l: 'navy' }}
+            />
           </div>
         </div>
 
@@ -223,8 +231,8 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
               Doorstep or terminal pickup
             </h2>
             <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
-              Doorstep delivery in Lagos and Rivers. Terminal pickup from anywhere in Nigeria for{' '}
-              {money(+settings.pickLocal)}.
+              Direct delivery in Lagos, Ogun and Rivers (Port Harcourt). GUO terminal pickup
+              nationwide for {money(+settings.pickLocal)}.
             </p>
           </div>
           <div

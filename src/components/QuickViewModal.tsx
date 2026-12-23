@@ -47,7 +47,7 @@ export function QuickViewModal({ product, settings, onClose, onAdd }: QuickViewM
           <Icon name="x" size={16} />
         </button>
         <div className="mb-4 flex items-center gap-[14px]">
-          <Pic product={product} index={1} className="!aspect-square !w-[72px] flex-none !rounded-[10px]" />
+          <Pic product={product} index={0} className="!aspect-square !w-[72px] flex-none !rounded-[10px]" />
           <div>
             <b>{product.n}</b>
             <div>{money(product.price)}</div>

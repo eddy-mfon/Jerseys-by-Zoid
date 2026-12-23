@@ -1,3 +1,5 @@
+import { ZoidLogoMark } from './Icons';
+
 interface FooterProps {
   onGoLeague: (league: string) => void;
   onContact: () => void;
@@ -11,10 +13,11 @@ export function Footer({ onGoLeague, onContact }: FooterProps) {
     <footer className="m-auto grid max-w-[1180px] grid-cols-[1.2fr_1fr_1fr_1.5fr] gap-8 border-t border-line px-[5%] pb-6 pt-10 max-[760px]:grid-cols-2">
       <div>
         <a
-          className="mb-2 block text-[30px] font-semibold tracking-[-0.04em] text-ink no-underline"
+          className="mb-3 inline-flex items-center text-ink no-underline"
           href="#catalog"
+          aria-label="zoid home"
         >
-          Zoid<i className="not-italic text-accent">.</i>
+          <ZoidLogoMark className="h-[38px] w-auto flex-none text-ink" />
         </a>
         <p className="mb-3 text-[13px] text-mut">Kits for every match.</p>
       </div>
@@ -101,7 +104,7 @@ export function Footer({ onGoLeague, onContact }: FooterProps) {
         </a>
       </div>
       <div className="col-span-full border-t border-line pt-4 text-[12px] text-mut">
-        © 2026 Zoid. All rights reserved.
+        © 2026. All rights reserved.
       </div>
     </footer>
   );

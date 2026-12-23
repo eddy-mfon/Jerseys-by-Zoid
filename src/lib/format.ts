@@ -26,8 +26,19 @@ export const sizes = (p: Product, c: string): string[] =>
 
 export const ok = (p: Product): boolean => p.pub && !isPre(p);
 
-export const imgSrc = (p: Product, i: number): string =>
-  isPre(p) ? '' : p.img[i] || (i === 1 ? p.img[0] : '') || (p.stock ? PH[i] : '');
+/**
+ * Returns the jersey-only image URL for a product slot:
+ * - index `0` = front
+ * - index `1` = back
+ * Human model photos have been completely removed.
+ * Returns `''` when no jersey-only image exists so callers show a neutral placeholder.
+ */
+export const imgSrc = (p: Product, i: number): string => {
+  if (isPre(p)) return '';
+  if (i === 0) return p.img[0] || (p.stock ? PH[0] : '');
+  if (i === 1) return p.img[1] || (p.stock ? PH[1] : '');
+  return '';
+};
 
 export const liveLG = (products: Product[]): string[] =>
   LEAGUES.filter((l) => products.some((p) => ok(p) && p.league === l));

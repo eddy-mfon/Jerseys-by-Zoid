@@ -1,6 +1,6 @@
 export type Season = 'New season' | 'Old season' | '';
 export type Category = 'Jerseys' | 'Football Boots' | 'Zoid Specials';
-export type Zone = 'L' | 'P' | 'O';
+export type Zone = 'L' | 'G' | 'P' | 'O';
 export type DeliveryMode = 'door' | 'exp' | 'pick' | 'enq';
 export type DeliveryTarget = 'uni' | 'addr' | '';
 export type OrderStatus = 'New' | 'Paid' | 'Processing' | 'Delivered';
@@ -39,6 +39,12 @@ export interface Order {
   text: string;
   status: OrderStatus | string;
   pre?: number;
+  email?: string;
+  productTotal?: number;
+  customTotal?: number;
+  deliveryFee?: number;
+  total?: number;
+  distKm?: number | null;
 }
 
 export interface StockUpdate {
@@ -95,6 +101,7 @@ export interface CartLine {
 
 export interface CheckoutDraft {
   n?: string;
+  em?: string;
   ph?: string;
   st?: string;
   opt?: DeliveryMode | '';

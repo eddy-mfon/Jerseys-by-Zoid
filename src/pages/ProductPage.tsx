@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../components/Icons';
+import { JerseyBackPrint } from '../components/JerseyBackPrint';
 import { Pic } from '../components/Pic';
 import { ProductRail } from '../components/ProductRail';
 import { TrustBadges } from '../components/TrustBadges';
 import { flyToCart, replayAnimation } from '../lib/effects';
 import { imgSrc, isPre, money, ok, sizes } from '../lib/format';
-import { kit, kitStyle } from '../lib/kits';
+import { kit } from '../lib/kits';
 import { feeFor } from '../lib/pricing';
 import type { Product, Settings } from '../types';
 
@@ -38,17 +39,8 @@ export function ProductPage({
   const pre = isPre(product);
   const label = pre ? 'Pre-order now' : 'Add to cart';
 
-  const slides = useMemo(
-    () =>
-      [1, 2, 0].filter(
-        (i) =>
-          i === 2 ||
-          (i === 1
-            ? Boolean(imgSrc(product, 1))
-            : Boolean(imgSrc(product, 0)) && imgSrc(product, 0) !== imgSrc(product, 1))
-      ),
-    [product]
-  );
+  // Slideshow order: front (0), then back (1). Human model photos removed.
+  const slides = useMemo(() => [0, 1] as const, []);
 
   const availSizes = useMemo(() => sizes(product, ''), [product]);
   const more = useMemo(
@@ -56,7 +48,7 @@ export function ProductPage({
     [products, product.id]
   );
   const kt = useMemo(() => kit(product), [product]);
-  const backStyle = useMemo(() => kitStyle(kt), [kt]);
+  const backImgUrl = useMemo(() => imgSrc(product, 1), [product]);
 
   const [size, setSize] = useState('');
   const [sizeErr, setSizeErr] = useState(false);
@@ -243,16 +235,20 @@ export function ProductPage({
               {slides.map((i) => (
                 <div key={i} className="min-w-0 flex-[0_0_100%] snap-center">
                   <Pic
-                    ref={i === 2 ? backPicRef : undefined}
+                    ref={i === 1 ? backPicRef : undefined}
                     product={product}
                     index={i}
                     className="!aspect-[1/1.1] w-full !rounded-[8px]"
                   >
-                    {i === 2 && (
-                      <div className="print" id="pr" style={backStyle}>
-                        {activeName}
-                        <span>{activeNo}</span>
-                      </div>
+                    {i === 1 && (
+                      <JerseyBackPrint
+                        id="pr"
+                        imageUrl={backImgUrl}
+                        name={activeName}
+                        number={activeNo}
+                        kit={kt}
+                        isLightShirt={product.lt || !backImgUrl}
+                      />
                     )}
                   </Pic>
                 </div>
@@ -406,7 +402,7 @@ export function ProductPage({
                 <input
                   ref={nmRef}
                   id="nm"
-                  maxLength={12}
+                  maxLength={14}
                   value={nm}
                   placeholder="Name"
                   aria-label="Name on back"

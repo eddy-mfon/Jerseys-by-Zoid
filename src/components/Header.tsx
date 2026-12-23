@@ -1,4 +1,4 @@
-import { Icon, ZoidLogoMark } from './Icons';
+import { Icon } from './Icons';
 
 interface HeaderProps {
   currentHash: string;
@@ -13,13 +13,12 @@ export function Header({ currentHash, savedCount, cartCount, onOpenSearch }: Hea
   return (
     <header className="sticky top-0 z-[9] flex items-center gap-1 border-b border-line bg-bg px-[5%] py-[10px] max-[760px]:justify-between max-[760px]:gap-0">
       <a
-        className="inline-flex items-center gap-[9px] text-[30px] font-semibold tracking-[-0.04em] text-ink no-underline"
+        className="inline-flex items-center text-[30px] font-semibold lowercase tracking-[-0.04em] text-ink no-underline"
         href="#catalog"
-        aria-label="Zoid home"
+        aria-label="zoid home"
       >
-        <ZoidLogoMark className="h-[0.9em] w-auto flex-none text-ink" />
         <span>
-          Zoid<i className="not-italic text-accent">.</i>
+          zoid<i className="not-italic text-accent">.</i>
         </span>
       </a>
       <span className="flex-1" />

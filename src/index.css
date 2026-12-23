@@ -291,44 +291,12 @@
   transition: transform 0.35s;
 }
 
-.pic.cov img {
-  object-fit: cover;
-  object-position: 50% 15%;
-  mix-blend-mode: normal;
-}
-
 .card-link:hover .pic {
   box-shadow: 0 0 0 2px var(--ink);
 }
 
 .card-link:hover .pic img {
   transform: scale(1.04);
-}
-
-.print {
-  position: absolute;
-  top: 17%;
-  left: 0;
-  right: 0;
-  z-index: 1;
-  color: #fff;
-  text-shadow: 0 1px 6px #0008;
-  font-weight: 700;
-  text-transform: uppercase;
-  font-size: 11cqw;
-  line-height: 1.1;
-}
-
-.print span {
-  display: block;
-  font-size: 42cqw;
-  line-height: 0.95;
-}
-
-.pic.ph .print,
-.pic.lt .print {
-  color: var(--ink);
-  text-shadow: none;
 }
 
 .oos {
@@ -499,29 +467,6 @@
   display: block;
   width: 100%;
   height: 100%;
-}
-
-.zbk b {
-  position: absolute;
-  left: 0;
-  right: 0;
-  text-align: center;
-  font-family: Oswald, Anton, Impact, sans-serif;
-  font-weight: 600;
-  color: #1c2c5b;
-  text-transform: uppercase;
-  line-height: 1;
-}
-
-.zbn {
-  top: 23%;
-  font-size: calc(var(--h) * 0.092);
-  letter-spacing: 0.06em;
-}
-
-.zbd {
-  top: 31%;
-  font-size: calc(var(--h) * 0.36);
 }
 
 @media (max-width: 700px) {

@@ -16,7 +16,7 @@ export function ProductCard({ product, liked, onToggleWish }: ProductCardProps) 
   return (
     <div className="relative">
       <a href={href} className="card-link block text-inherit no-underline">
-        <Pic product={product} index={1}>
+        <Pic product={product} index={0}>
           {pr && (
             <span className="tag-po absolute left-[10px] top-[10px] rounded-full bg-accent px-[11px] py-[5px] text-[12px] font-bold uppercase tracking-[0.05em] text-white shadow-[0_3px_10px_rgba(138,3,3,0.4)]">
               Pre-order

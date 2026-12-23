@@ -1,5 +1,6 @@
 import { AIMGS, IMGS } from '../data/assets';
 import { CLUBS, LIGHT, SV, SZ } from '../data/catalog';
+import { DELIVERY_CONFIG } from '../data/deliveryConfig';
 import { makeProduct } from './format';
 import { core } from './search';
 import type { CartLine, Database, Product, StockUpdate } from '../types';
@@ -35,23 +36,23 @@ export function initDb(): Database {
     s: {
       phone: '2348111085097',
       bank: '[Bank name], [Account number]',
-      Lagos: 3000,
-      'Port Harcourt': 4500,
-      baseLocal: 5000,
-      stepKm: 2.5,
-      stepFee: 500,
-      roadF: 1.3,
-      lagosLat: 6.4549,
-      lagosLng: 3.3946,
-      phLat: 4.8156,
-      phLng: 7.0498,
-      pickLocal: 1500,
-      doorFar: 8000,
-      pickFar: 6500,
+      Lagos: DELIVERY_CONFIG.fallback.lagos,
+      'Port Harcourt': DELIVERY_CONFIG.fallback.portHarcourt,
+      baseLocal: DELIVERY_CONFIG.distance.baseFee,
+      stepKm: 1,
+      stepFee: DELIVERY_CONFIG.distance.extraPerKm,
+      roadF: DELIVERY_CONFIG.distance.fallbackRoadFactor,
+      lagosLat: DELIVERY_CONFIG.origins.lagos.coords.lat,
+      lagosLng: DELIVERY_CONFIG.origins.lagos.coords.lng,
+      phLat: DELIVERY_CONFIG.origins.portHarcourt.coords.lat,
+      phLng: DELIVERY_CONFIG.origins.portHarcourt.coords.lng,
+      pickLocal: DELIVERY_CONFIG.flat.pickupFee,
+      doorFar: DELIVERY_CONFIG.fallback.ogunFixedFee,
+      pickFar: DELIVERY_CONFIG.flat.pickupFee,
       cn: 4500,
       cb: 5000,
-      expressExtra: 1000,
-      terms: 'Abia State | Abia Terminal (GIGO Park, Faulks Road, Aba)',
+      expressExtra: DELIVERY_CONFIG.flat.expressFee,
+      terms: 'Use src/data/terminals.ts to edit official GUO terminals.',
     },
   };
 
@@ -84,15 +85,28 @@ export function initDb(): Database {
     ...existingSettings,
   };
   if (db.s.phone === '2348111085090') db.s.phone = '2348111085097';
-  if (db.s.expressExtra == null) db.s.expressExtra = 1000;
-  if (!db.s.terms) db.s.terms = 'Abia State | Abia Terminal (GIGO Park, Faulks Road, Aba)';
+  // Keep delivery rates synchronized with DELIVERY_CONFIG (express ₦7,500, pickup ₦5,000, distance ₦1,500 + ₦200/km)
+  db.s.pickLocal = DELIVERY_CONFIG.flat.pickupFee;
+  db.s.pickFar = DELIVERY_CONFIG.flat.pickupFee;
+  db.s.baseLocal = DELIVERY_CONFIG.distance.baseFee;
+  db.s.stepKm = 1;
+  db.s.stepFee = DELIVERY_CONFIG.distance.extraPerKm;
+  db.s.expressExtra = DELIVERY_CONFIG.flat.expressFee;
+  if (!db.s.terms || db.s.terms.includes('GIGO')) {
+    db.s.terms = 'Use src/data/terminals.ts to edit official GUO terminals.';
+  }
   if (!db.s.v5) {
-    db.s.pickLocal = 5000;
-    db.s.pickFar = 5000;
     db.s.cn = 4500;
     db.s.cb = 5000;
     db.s.v5 = 1;
   }
+
+  // Strip legacy human model photo slot (index 0 of 3-item array) on any custom stored products
+  db.p.forEach((p) => {
+    if (Array.isArray(p.img) && p.img.length === 3 && (p.sv || 0) < SV) {
+      p.img = [p.img[1] || '', p.img[2] || ''];
+    }
+  });
 
   let id = 100;
   for (const [l, a] of Object.entries(CLUBS)) {

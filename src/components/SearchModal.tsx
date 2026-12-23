@@ -75,7 +75,7 @@ export function SearchModal({ products, onClose, onSelectLeague }: SearchModalPr
         hi === idx ? 'bg-bg' : ''
       }`}
     >
-      <Pic product={p} index={1} className="!aspect-square !w-[60px] flex-none !rounded-[8px]" />
+      <Pic product={p} index={0} className="!aspect-square !w-[60px] flex-none !rounded-[8px]" />
       <span className="min-w-0 flex-1">
         <b className="block overflow-hidden text-ellipsis whitespace-nowrap font-medium">
           <Highlighted text={p.n} tokens={ts} />
@@ -99,7 +99,7 @@ export function SearchModal({ products, onClose, onSelectLeague }: SearchModalPr
         hi === idx ? 'bg-bg' : ''
       }`}
     >
-      <Pic product={p} index={1} className="!aspect-square !w-[60px] flex-none !rounded-[8px]" />
+      <Pic product={p} index={0} className="!aspect-square !w-[60px] flex-none !rounded-[8px]" />
       <span className="min-w-0 flex-1">
         <b className="block overflow-hidden text-ellipsis whitespace-nowrap font-medium">{p.n}</b>
         <em className="block overflow-hidden text-ellipsis whitespace-nowrap text-[13px] not-italic text-mut">

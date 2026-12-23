@@ -1,21 +1,44 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '../components/EmptyState';
-import { Icon } from '../components/Icons';
+import { Icon, ZoidLogoMark } from '../components/Icons';
+import { JerseyBackPrint } from '../components/JerseyBackPrint';
 import { Modal } from '../components/Modal';
 import { Pic } from '../components/Pic';
 import { STATES } from '../data/catalog';
+import { DELIVERY_CONFIG } from '../data/deliveryConfig';
+import { formatTerminalLabel } from '../data/terminals';
 import { generateCardImg } from '../lib/cardImg';
-import { areasOf, destOf, dFee, modeName, stZ, termsOf, zCity } from '../lib/delivery';
-import { money, sizes } from '../lib/format';
-import { cfee, linePrice, lineText, nn } from '../lib/pricing';
+import {
+  areasOf,
+  calculateDeliveryFee,
+  destOf,
+  guoTerminalsFor,
+  modeName,
+  stZ,
+  zCity,
+} from '../lib/delivery';
+import { imgSrc, money, sizes } from '../lib/format';
+import { kit } from '../lib/kits';
+import { generateOrderNumber } from '../lib/order';
+import {
+  calculateOrderTotals,
+  cfee,
+  linePrice,
+  lineProductTotal,
+  lineText,
+  nn,
+} from '../lib/pricing';
 import type { CartLine, CheckoutDraft, DeliveryMode, Product, Settings } from '../types';
 
-interface PlacedOrder {
+export interface PlacedOrder {
   no: string;
   snap: CartLine[];
   d: CheckoutDraft;
+  productTotal: number;
+  customTotal: number;
   fee: number;
   total: number;
+  distKm?: number | null;
   text: string;
 }
 
@@ -32,6 +55,8 @@ interface CartPageProps {
   onToast: (message: string) => void;
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 function DeliveryCardView({
   order,
   products,
@@ -43,11 +68,10 @@ function DeliveryCardView({
   settings: Settings;
   onToast: (msg: string) => void;
 }) {
-  const { no, snap, d, fee, total, text } = order;
+  const { no, snap, d, productTotal, customTotal, fee, total, text } = order;
   const num = settings.phone;
-  const waUrl = `https://wa.me/${num}?text=${encodeURIComponent(
-    "Hi Zoid, I'd like to place this order:\n\n" + text
-  )}`;
+  const waMessage = `Hi zoid, I'd like to place this order:\n\n${text}`;
+  const waUrl = `https://wa.me/${num}?text=${encodeURIComponent(waMessage)}`;
   const [cardUrl, setCardUrl] = useState('');
   const [cardFile, setCardFile] = useState<File | null>(null);
   const [showModal, setShowModal] = useState(false);
@@ -64,7 +88,7 @@ function DeliveryCardView({
           const b = atob(u.split(',')[1]);
           const a = new Uint8Array(b.length);
           for (let k = 0; k < b.length; k++) a[k] = b.charCodeAt(k);
-          setCardFile(new File([a], `Zoid-delivery-card-${no}.png`, { type: 'image/png' }));
+          setCardFile(new File([a], `zoid-delivery-card-${no}.png`, { type: 'image/png' }));
         } catch {
           // ignore File creation failure
         }
@@ -80,7 +104,7 @@ function DeliveryCardView({
   const downloadDataUrl = (u: string) => {
     const a = document.createElement('a');
     a.href = u;
-    a.download = `Zoid-delivery-card-${no}.png`;
+    a.download = `zoid-delivery-card-${no}.png`;
     document.body.appendChild(a);
     a.click();
     a.remove();
@@ -115,7 +139,7 @@ function DeliveryCardView({
       navigator
         .share({
           files: [cardFile],
-          text: "Hi Zoid, I'd like to place this order:\n\n" + text,
+          text: waMessage,
         })
         .catch((e: unknown) => {
           const err = e as { name?: string };
@@ -145,7 +169,8 @@ function DeliveryCardView({
       </p>
       <hr className="my-[26px] border-0 border-t-2 border-dashed border-[#9f9a8c]" />
 
-      <article className="mx-auto grid max-w-[860px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-7 rounded-[20px] border border-line bg-white p-5 text-left max-[700px]:grid-cols-1 max-[700px]:gap-5">
+      {/* Delivery card: LOGO ONLY (never paired with "zoid" text) */}
+      <article className="mx-auto grid max-w-[860px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-7 rounded-[20px] border border-line bg-white p-5 text-left max-[700px]:grid-cols-1 max-[700px]:gap-5 max-[420px]:p-4">
         <div
           className={`grid aspect-square gap-2 self-start max-[700px]:aspect-auto max-[700px]:h-[min(80vw,340px)] ${gridCls}`}
         >
@@ -153,20 +178,25 @@ function DeliveryCardView({
             const p = getP(c);
             const [a, b] = nn(c);
             const custom = Boolean(c.x);
+            const imgIndex = custom ? 1 : 0;
+            const imgUrl = imgSrc(p, imgIndex);
             return (
               <Pic
                 key={`${c.id}-${c.size}-${i}`}
                 product={p}
-                index={custom ? 2 : 1}
+                index={imgIndex}
                 className={`!aspect-auto !h-full !rounded-[10px] border border-line !p-[6px] ${
                   k === 3 && i === 0 ? 'row-span-2' : ''
                 }`}
               >
                 {custom && (
-                  <div className="print">
-                    {a}
-                    <span>{b}</span>
-                  </div>
+                  <JerseyBackPrint
+                    imageUrl={imgUrl}
+                    name={a}
+                    number={b}
+                    kit={kit(p)}
+                    isLightShirt={p.lt || !imgUrl}
+                  />
                 )}
                 <span className="absolute bottom-2 left-2 z-[2] rounded-full bg-ink px-[9px] py-[1px] text-[11px] text-white">
                   {c.size} × {c.qty}
@@ -181,45 +211,79 @@ function DeliveryCardView({
           })}
         </div>
 
-        <div>
-          <span className="mb-3 inline-block rounded-full bg-pill px-3 py-1 text-[12px]">
-            Order {no}
-          </span>
-          <h2 className="mb-[14px] mt-[6px] text-[24px] font-medium tracking-[-0.02em]">
+        <div className="min-w-0">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+            <ZoidLogoMark className="h-[34px] w-auto flex-none text-ink" />
+            <span className="inline-block rounded-full bg-pill px-3 py-1 text-[12px] font-semibold">
+              Order {no}
+            </span>
+          </div>
+
+          <h2 className="mb-[14px] mt-[6px] break-words text-[24px] font-medium tracking-[-0.02em]">
             {d.n}
           </h2>
           <dl className="mb-[14px] grid gap-[10px]">
-            <div>
+            <div className="min-w-0">
               <dt className="text-[12px] text-mut">Phone</dt>
-              <dd className="m-0">{d.ph}</dd>
+              <dd className="m-0 break-words">{d.ph}</dd>
             </div>
-            <div>
+            <div className="min-w-0">
               <dt className="text-[12px] text-mut">
                 {d.m === 'pick' ? 'Pickup at' : 'Deliver to'}
               </dt>
-              <dd className="m-0">{destOf(d)}</dd>
+              <dd className="m-0 break-words">{destOf(d)}</dd>
             </div>
           </dl>
-          <ul className="mb-2 grid list-none gap-2 border-y-2 border-dashed border-line px-0 py-3">
-            {snap.map((c, i) => (
-              <li key={i}>
-                {c.qty} × {getP(c).n}
-                <small className="block text-mut">
-                  Size {c.size}
-                  {c.x
-                    ? `, back: ${c.x} (customization +${money(cfee(c, settings))} each)`
-                    : ''}
-                </small>
-              </li>
-            ))}
+
+          <ul className="mb-2 grid list-none gap-3 border-y-2 border-dashed border-line px-0 py-3">
+            {snap.map((c, i) => {
+              const p = getP(c);
+              const prodAmt = lineProductTotal(c, products);
+              const custEach = cfee(c, settings);
+              const custAmt = c.qty * custEach;
+              return (
+                <li key={i} className="min-w-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <span className="min-w-0 break-words font-medium">
+                      {c.qty} × {p.n}
+                    </span>
+                    <b className="whitespace-nowrap font-semibold text-ink">{money(prodAmt)}</b>
+                  </div>
+                  <small className="block break-words text-mut">
+                    Size {c.size} · {money(p.price)} each
+                  </small>
+                  {c.x && (
+                    <div className="mt-1 flex items-start justify-between gap-3 text-[13px]">
+                      <span className="min-w-0 break-words text-accent">
+                        Customisation: {c.x} ({money(custEach)} each)
+                      </span>
+                      <span className="whitespace-nowrap font-medium text-ink">
+                        +{money(custAmt)}
+                      </span>
+                    </div>
+                  )}
+                </li>
+              );
+            })}
           </ul>
-          <div className="flex justify-between py-[6px] text-[15px] text-mut">
-            <span>{modeName(d)}</span>
-            <b className="font-semibold text-ink">{money(fee)}</b>
+
+          <div className="flex justify-between gap-3 py-[5px] text-[15px] text-mut">
+            <span>Product price</span>
+            <b className="whitespace-nowrap font-semibold text-ink">{money(productTotal)}</b>
           </div>
-          <div className="mt-[10px] flex justify-between border-t-2 border-ink pb-[6px] pt-[18px] text-[20px] font-semibold text-ink">
+          {customTotal > 0 && (
+            <div className="flex justify-between gap-3 py-[5px] text-[15px] text-mut">
+              <span>Customisation fee</span>
+              <b className="whitespace-nowrap font-semibold text-ink">{money(customTotal)}</b>
+            </div>
+          )}
+          <div className="flex justify-between gap-3 py-[5px] text-[15px] text-mut">
+            <span>{modeName(d)}</span>
+            <b className="whitespace-nowrap font-semibold text-ink">{money(fee)}</b>
+          </div>
+          <div className="mt-[10px] flex flex-wrap items-baseline justify-between gap-2 border-t-2 border-ink pb-[6px] pt-[18px] text-[20px] font-semibold text-ink">
             <span>Total</span>
-            <b className="text-[clamp(28px,4vw,38px)] font-extrabold text-accent">
+            <b className="whitespace-nowrap text-[clamp(26px,4vw,38px)] font-extrabold text-accent">
               {money(total)}
             </b>
           </div>
@@ -319,6 +383,8 @@ export function CartPage({
 }: CartPageProps) {
   const [placed, setPlaced] = useState<PlacedOrder | null>(null);
   const [unavailError, setUnavailError] = useState('');
+  const [emailError, setEmailError] = useState('');
+
   const formRef = useRef<HTMLFormElement>(null);
   const flowRef = useRef<HTMLDivElement>(null);
 
@@ -350,7 +416,6 @@ export function CartPage({
   }
 
   const getP = (c: CartLine) => products.find((p) => p.id === c.id)!;
-  const sub = visibleCart.reduce((a, c) => a + linePrice(c, products, settings), 0);
   const n = visibleCart.reduce((a, c) => a + c.qty, 0);
   const today = new Date().toLocaleDateString('en-NG', {
     day: 'numeric',
@@ -358,12 +423,22 @@ export function CartPage({
     year: 'numeric',
   });
 
-  const fee =
+  const feeResult =
     draft.opt && draft.opt !== 'enq' && draft.st
-      ? dFee(draft.st, draft.opt, draft.ar, settings)
-      : 0;
+      ? calculateDeliveryFee({
+          state: draft.st,
+          mode: draft.opt,
+          area: draft.ar,
+          university: draft.un,
+          address: draft.dt === 'addr' ? draft.ad : undefined,
+        })
+      : { fee: 0, basis: 'fallback' as const, distanceKm: null };
+
+  const fee = feeResult.fee;
+  const totals = calculateOrderTotals(visibleCart, products, settings, fee);
   const zone = draft.st ? stZ(draft.st) : null;
-  const destPreview = draft.opt && draft.opt !== 'enq' ? destOf({ ...draft, m: draft.opt }) : draft.st || '';
+  const destPreview =
+    draft.opt && draft.opt !== 'enq' ? destOf({ ...draft, m: draft.opt }) : draft.st || '';
 
   const update = (patch: Partial<CheckoutDraft>) => {
     onDraftChange({ ...draft, ...patch });
@@ -383,16 +458,25 @@ export function CartPage({
 
   const placeOrder = () => {
     setUnavailError('');
+    setEmailError('');
+
     if (draft.opt === 'enq') {
-      const msg = `Hi Zoid, I would like to ask about delivery to ${draft.st}.\n\nMy order:\n${visibleCart
+      const msg = `Hi zoid, I would like to ask about delivery to ${draft.st}.\n\nMy order:\n${visibleCart
         .map((c) => lineText(c, products, settings))
         .join('\n')}`;
       window.open(`https://wa.me/${settings.phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
       return;
     }
+
     const has = (k: keyof CheckoutDraft) => String(draft[k] || '').trim();
     if (!has('n')) return focusField('n', 'Please enter your full name.');
     if (!has('ph')) return focusField('ph', 'Please enter your phone number.');
+    const emailVal = has('em');
+    if (!emailVal || !EMAIL_RE.test(emailVal)) {
+      const msg = !emailVal ? 'Please enter your email address.' : 'Please enter a valid email address.';
+      setEmailError(msg);
+      return focusField('em', msg);
+    }
     if (!draft.st) return focusField('st', 'Please select your state.');
     if (!draft.opt) return focusField(flowRef.current, 'Please choose how you want to receive your order.');
     if (draft.opt !== 'pick') {
@@ -404,7 +488,7 @@ export function CartPage({
         return focusField('ad', 'Please enter your delivery address.');
       }
     } else if (!has('tm')) {
-      return focusField('tm', 'Please choose your nearest terminal.');
+      return focusField('tm', 'Please choose your nearest GUO terminal.');
     }
 
     const badc = visibleCart.find(
@@ -420,30 +504,76 @@ export function CartPage({
 
     const d: CheckoutDraft = {
       ...draft,
+      em: emailVal,
       m: draft.opt as DeliveryMode,
       c: draft.st,
       ad: draft.dt === 'uni' ? '' : draft.ad,
     };
-    const finalFee = dFee(draft.st, d.m || '', draft.ar, settings);
-    const total = sub + finalFee;
-    const no = 'Z' + Date.now().toString().slice(-6);
-    const text = `ZOID ORDER ${no}\n${visibleCart
-      .map((c) => lineText(c, products, settings))
-      .join('\n')}\n\nName: ${d.n}\nPhone: ${d.ph}\nState: ${d.st}\nMethod: ${modeName(d)}${
-      d.m !== 'pick' ? ` (${d.dt === 'uni' ? 'University' : 'Given address'})` : ''
-    }\n${d.m === 'pick' ? 'Pickup at' : 'Deliver to'}: ${destOf(d)}${
-      d.nt && d.m === 'pick' ? `\nPickup note: ${d.nt}` : ''
-    }\n${d.m === 'pick' ? 'Pickup' : 'Delivery'} fee: ${money(finalFee)}\nTotal: ${money(total)}`;
 
+    const finalCalc = calculateDeliveryFee({
+      state: draft.st,
+      mode: d.m || '',
+      area: draft.ar,
+      university: draft.un,
+      address: draft.dt === 'addr' ? draft.ad : undefined,
+    });
+    const finalTotals = calculateOrderTotals(visibleCart, products, settings, finalCalc.fee);
+    const no = generateOrderNumber();
+
+    const linesSummary = [
+      `zoid order ${no}`,
+      '',
+      ...visibleCart.map((c) => lineText(c, products, settings)),
+      '',
+      `Name: ${d.n}`,
+      `Phone: ${d.ph}`,
+      `Email: ${d.em}`,
+      `State: ${d.st}`,
+      `Method: ${modeName(d)}${
+        d.m !== 'pick' ? ` (${d.dt === 'uni' ? 'University' : 'Given address'})` : ''
+      }`,
+      `${d.m === 'pick' ? 'Pickup at' : 'Deliver to'}: ${destOf(d)}`,
+      ...(d.nt && d.m === 'pick' ? [`Pickup note: ${d.nt}`] : []),
+      '',
+      `Product price: ${money(finalTotals.productTotal)}`,
+      ...(finalTotals.customTotal > 0
+        ? [`Customisation fee: ${money(finalTotals.customTotal)}`]
+        : []),
+      `${d.m === 'pick' ? 'Pickup' : modeName(d)} fee: ${money(finalTotals.deliveryFee)}`,
+      `Total: ${money(finalTotals.total)}`,
+    ];
+
+    const text = linesSummary.join('\n');
     const snap = visibleCart.map((c) => ({ ...c }));
-    const order: PlacedOrder = { no, snap, d, fee: finalFee, total, text };
+    const order: PlacedOrder = {
+      no,
+      snap,
+      d,
+      productTotal: finalTotals.productTotal,
+      customTotal: finalTotals.customTotal,
+      fee: finalTotals.deliveryFee,
+      total: finalTotals.total,
+      distKm: finalCalc.distanceKm,
+      text,
+    };
     setPlaced(order);
     onPlaceOrder(order);
     window.scrollTo({ top: 0, behavior: 'instant' });
   };
 
-  const renderDeliveryBody = () => {
-    const areaList = draft.st ? areasOf(stZ(draft.st)) : [];
+  const renderDeliveryBody = (mode: DeliveryMode) => {
+    const z = draft.st ? stZ(draft.st) : 'O';
+    const areaList = draft.st ? areasOf(z) : [];
+    const currentCalc = calculateDeliveryFee({
+      state: draft.st || '',
+      mode,
+      area: draft.ar,
+      university: draft.un,
+      address: draft.dt === 'addr' ? draft.ad : undefined,
+    });
+
+    const isDistanceZone = mode === 'door' && (z === 'L' || z === 'P');
+
     return (
       <div className="border-t border-line px-[14px] pb-4 pt-1">
         <b className="mt-3 block">Where are you delivering to? *</b>
@@ -526,22 +656,47 @@ export function CartPage({
         )}
 
         {draft.dt && (
-          <label className="mt-3 block">
-            Nearest area <span className="text-mut">(optional, helps us price your delivery)</span>
-            <input
-              name="ar"
-              list="arl"
-              value={draft.ar || ''}
-              onChange={(e) => update({ ar: e.target.value })}
-              placeholder="Start typing, e.g. Yaba"
-              autoComplete="off"
-            />
-            <datalist id="arl">
-              {areaList.map((a) => (
-                <option key={a} value={a} />
-              ))}
-            </datalist>
-          </label>
+          <>
+            <label className="mt-3 block">
+              Nearest area <span className="text-mut">(optional, helps us price your delivery)</span>
+              <input
+                name="ar"
+                list="arl"
+                value={draft.ar || ''}
+                onChange={(e) => update({ ar: e.target.value })}
+                placeholder={
+                  z === 'G'
+                    ? 'e.g. Ota, Abeokuta'
+                    : z === 'P'
+                      ? 'Start typing, e.g. GRA Phase 2'
+                      : 'Start typing, e.g. Yaba'
+                }
+                autoComplete="off"
+              />
+              <datalist id="arl">
+                {areaList.map((a) => (
+                  <option key={a} value={a} />
+                ))}
+              </datalist>
+            </label>
+            {isDistanceZone && (
+              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
+                {currentCalc.basis === 'distance' && currentCalc.distanceKm != null
+                  ? `Estimated delivery fee: ${money(currentCalc.fee)} (${currentCalc.distanceKm} km from nearest dispatch).`
+                  : `Standard fixed delivery fee applies: ${money(currentCalc.fee)}. Add your nearest area for a distance estimate.`}
+              </p>
+            )}
+            {mode === 'door' && currentCalc.basis === 'cu' && (
+              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
+                Covenant University delivery fee: {money(currentCalc.fee)} (fixed rate).
+              </p>
+            )}
+            {mode === 'door' && currentCalc.basis === 'ogun' && (
+              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
+                Ogun State direct delivery fee: {money(currentCalc.fee)} (fixed rate).
+              </p>
+            )}
+          </>
         )}
       </div>
     );
@@ -549,12 +704,13 @@ export function CartPage({
 
   const renderPickupBody = () => {
     const ps = draft.pt || draft.st || '';
-    const tl = termsOf(ps, settings);
+    const guoList = guoTerminalsFor(ps, draft.ar || '');
+    const selected = guoList.find((t) => formatTerminalLabel(t) === draft.tm);
     return (
       <div className="border-t border-line px-[14px] pb-4 pt-1">
         <div className="my-3 rounded-[10px] border border-[#b9d9bf] bg-[#eef6ef] px-3 py-[10px] text-[14px] text-[#1f5a2c]">
-          <b>Pick up from a terminal near you.</b> Once your order is ready, we will send it to your
-          chosen terminal in <b>{draft.st}</b>. You collect it from there.
+          <b>Pick up from a GUO terminal near you.</b> Once your order is ready, we will send it to
+          your chosen GUO terminal in <b>{ps || draft.st}</b> for {money(DELIVERY_CONFIG.flat.pickupFee)}.
         </div>
         <label className="mt-3 block">
           1. Pickup state
@@ -569,30 +725,59 @@ export function CartPage({
           </select>
         </label>
         <label className="mt-3 block">
-          2. Choose your nearest terminal in {ps}
-          {tl.length ? (
-            <select
-              name="tm"
-              value={draft.tm || ''}
-              onChange={(e) => update({ tm: e.target.value })}
-            >
-              <option value="">Select a terminal</option>
-              {tl.map((t) => (
-                <option key={t}>{t}</option>
-              ))}
-            </select>
+          2. Your area <span className="text-mut">(optional, to suggest nearby GUO terminals)</span>
+          <input
+            name="ar"
+            value={draft.ar || ''}
+            onChange={(e) => update({ ar: e.target.value })}
+            placeholder="e.g. Ikeja, Aba, Utako"
+            autoComplete="off"
+          />
+        </label>
+        <label className="mt-3 block">
+          3. Choose your nearest GUO terminal in {ps}
+          {guoList.length ? (
+            <>
+              <select
+                name="tm"
+                value={draft.tm || ''}
+                onChange={(e) => update({ tm: e.target.value })}
+              >
+                <option value="">Select a GUO terminal</option>
+                {guoList.map((t) => {
+                  const val = formatTerminalLabel(t);
+                  return (
+                    <option key={t.id} value={val}>
+                      {t.name}
+                    </option>
+                  );
+                })}
+              </select>
+              {selected && (
+                <p className="mb-2 mt-[-4px] rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut">
+                  <b className="block text-ink">{selected.name}</b>
+                  <span>{selected.address}</span>
+                </p>
+              )}
+              {guoList.some((t) => t.isPlaceholder) && (
+                <small className="block text-mut">
+                  Placeholder GUO terminal shown — we will confirm the exact GUO terminal and
+                  address with you on WhatsApp before dispatch.
+                </small>
+              )}
+            </>
           ) : (
             <>
               <input
                 name="tm"
                 value={draft.tm || ''}
                 onChange={(e) => update({ tm: e.target.value })}
-                placeholder="Type the terminal or park and town"
+                placeholder="Type your preferred GUO terminal and town"
                 autoComplete="off"
               />
-              <small className="text-mut">
-                We do not have a verified terminal listed for this state yet. We will confirm the
-                exact terminal with you on WhatsApp.
+              <small className="block text-mut">
+                Official GUO terminal list for {ps} has not been added yet. We will confirm the
+                exact GUO terminal and address with you on WhatsApp.
               </small>
             </>
           )}
@@ -633,7 +818,7 @@ export function CartPage({
           onChange={() => update({ opt: k })}
           className="m-0 h-5 w-5 flex-none p-0 accent-accent"
         />
-        <span className="grid flex-1">
+        <span className="grid min-w-0 flex-1">
           <b className="font-semibold">{title}</b>
           <small className="text-mut">{desc}</small>
         </span>
@@ -661,7 +846,7 @@ export function CartPage({
       </div>
 
       <div className="grid grid-cols-[1.5fr_1fr] items-start gap-[clamp(24px,5vw,56px)] max-[700px]:grid-cols-1">
-        <div>
+        <div className="min-w-0">
           <div className="mb-4 mt-[6px] flex items-center gap-3 text-[19px] font-semibold">
             <span className="grid h-[30px] w-[30px] place-items-center rounded-full bg-ink text-[14px] text-white">
               1
@@ -670,18 +855,32 @@ export function CartPage({
           </div>
           {visibleCart.map((c, i) => {
             const p = getP(c);
+            const [nm, num] = nn(c);
+            const hasCustom = Boolean(c.x);
+            const thumbIdx = hasCustom ? 1 : 0;
+            const thumbUrl = imgSrc(p, thumbIdx);
             return (
               <div
                 key={`${c.id}-${c.size}-${c.x}-${i}`}
-                className="mb-3 flex items-center gap-4 rounded-[16px] border border-line bg-white p-[14px]"
+                className="mb-3 flex items-center gap-4 rounded-[16px] border border-line bg-white p-[14px] max-[420px]:gap-3 max-[420px]:p-3"
               >
                 <Pic
                   product={p}
-                  index={1}
-                  className="!aspect-square !w-[104px] flex-none !rounded-[10px]"
-                />
+                  index={thumbIdx}
+                  className="!aspect-square !w-[104px] flex-none !rounded-[10px] max-[420px]:!w-[82px]"
+                >
+                  {hasCustom && (
+                    <JerseyBackPrint
+                      imageUrl={thumbUrl}
+                      name={nm}
+                      number={num}
+                      kit={kit(p)}
+                      isLightShirt={p.lt || !thumbUrl}
+                    />
+                  )}
+                </Pic>
                 <div className="grid min-w-0 flex-1 gap-1">
-                  <b className="text-[16px] font-semibold">{p.n}</b>
+                  <b className="break-words text-[16px] font-semibold">{p.n}</b>
                   <span className="flex flex-wrap gap-[6px]">
                     {Boolean(c.pre) && (
                       <span className="rounded-full bg-accent px-[10px] py-[2px] text-[12px] text-white">
@@ -718,7 +917,9 @@ export function CartPage({
                   </div>
                 </div>
                 <div className="grid justify-items-end gap-[10px]">
-                  <b className="text-[17px]">{money(linePrice(c, products, settings))}</b>
+                  <b className="whitespace-nowrap text-[17px] max-[420px]:text-[15px]">
+                    {money(linePrice(c, products, settings))}
+                  </b>
                   <button
                     type="button"
                     aria-label={`Remove ${p.n}`}
@@ -751,27 +952,50 @@ export function CartPage({
             </p>
             <div className="grid grid-cols-2 gap-x-[14px] max-[560px]:grid-cols-1">
               <label className="mb-0">
-                Full name
+                Full name *
                 <input
                   name="n"
                   autoComplete="name"
+                  required
                   value={draft.n || ''}
                   onChange={(e) => update({ n: e.target.value })}
                 />
               </label>
               <label className="mb-0">
-                Phone number
+                Phone number *
                 <input
                   name="ph"
                   type="tel"
                   autoComplete="tel"
+                  required
                   value={draft.ph || ''}
                   onChange={(e) => update({ ph: e.target.value })}
                 />
               </label>
             </div>
             <label className="mb-0">
-              Your state
+              Email address *
+              <input
+                name="em"
+                type="email"
+                inputMode="email"
+                autoComplete="email"
+                required
+                placeholder="you@example.com"
+                value={draft.em || ''}
+                onChange={(e) => {
+                  update({ em: e.target.value });
+                  if (emailError) setEmailError('');
+                }}
+              />
+            </label>
+            {emailError && (
+              <p role="alert" className="mb-2 mt-[-4px] text-[13px] font-medium text-accent">
+                {emailError}
+              </p>
+            )}
+            <label className="mb-0">
+              Your state *
               <select
                 name="st"
                 value={draft.st || ''}
@@ -800,7 +1024,7 @@ export function CartPage({
                 }`}
               >
                 {zone === 'O'
-                  ? `Direct hand delivery is unavailable in ${draft.st}. You can select terminal pickup below.`
+                  ? `Direct hand delivery is unavailable in ${draft.st}. You can select GUO terminal pickup below.`
                   : `Direct hand delivery is available in ${draft.st}!`}
               </p>
             )}
@@ -824,15 +1048,15 @@ export function CartPage({
                 <div className="mb-[14px] rounded-[10px] border border-[#f0c7a0] bg-[#fdf1e6] px-[14px] py-3 text-[#8a4b12]">
                   <b>We do not deliver directly to {draft.st}</b>
                   <br />
-                  No worries, you can still get your order by picking it up from a terminal near
-                  you. Choose your nearest terminal below.
+                  No worries, you can still get your order by picking it up from a GUO terminal near
+                  you. Choose your nearest GUO terminal below.
                 </div>
                 <p className="mb-[10px] text-[14px] text-mut">Available options for {draft.st}:</p>
                 {renderOpt(
                   'pick',
-                  'Terminal pickup',
-                  'Collect it at a terminal in your selected state',
-                  `Pickup ${money(dFee(draft.st, 'pick', draft.ar, settings))}`,
+                  'GUO terminal pickup',
+                  'Collect it at a GUO terminal in your selected state',
+                  `Pickup ${money(DELIVERY_CONFIG.flat.pickupFee)}`,
                   renderPickupBody()
                 )}
                 {renderOpt(
@@ -853,22 +1077,32 @@ export function CartPage({
                 {renderOpt(
                   'door',
                   'Straight to your doorstep',
-                  'Direct delivery to your doorstep via courier',
-                  money(dFee(draft.st, 'door', draft.ar, settings)),
-                  renderDeliveryBody()
+                  zone === 'G'
+                    ? 'Direct delivery in Ogun State (fixed rate; CU kept separate)'
+                    : 'Direct delivery to your doorstep (priced by road distance when available)',
+                  money(
+                    calculateDeliveryFee({
+                      state: draft.st,
+                      mode: 'door',
+                      area: draft.ar,
+                      university: draft.un,
+                      address: draft.dt === 'addr' ? draft.ad : undefined,
+                    }).fee
+                  ),
+                  renderDeliveryBody('door')
                 )}
                 {renderOpt(
                   'exp',
                   'Express: get it faster',
-                  'Prioritised dispatch and express courier routing',
-                  money(dFee(draft.st, 'exp', draft.ar, settings)),
-                  renderDeliveryBody()
+                  'Prioritised dispatch and express courier routing (flat rate)',
+                  money(DELIVERY_CONFIG.flat.expressFee),
+                  renderDeliveryBody('exp')
                 )}
                 {renderOpt(
                   'pick',
-                  'Terminal pickup',
-                  'Collect it at a terminal in your selected state',
-                  `Pickup ${money(dFee(draft.st, 'pick', draft.ar, settings))}`,
+                  'GUO terminal pickup',
+                  'Collect it at a GUO terminal in your selected state',
+                  `Pickup ${money(DELIVERY_CONFIG.flat.pickupFee)}`,
                   renderPickupBody()
                 )}
               </>
@@ -876,11 +1110,11 @@ export function CartPage({
           </div>
         </div>
 
-        <aside className="sticky top-[84px] drop-shadow-[0_12px_16px_#1c211e24] max-[700px]:static">
-          <div className="rcpt-edge rounded-[8px_8px_0_0] bg-[#fffdf8] px-6 pb-11 pt-[22px]">
+        <aside className="sticky top-[84px] min-w-0 drop-shadow-[0_12px_16px_#1c211e24] max-[700px]:static">
+          <div className="rcpt-edge rounded-[8px_8px_0_0] bg-[#fffdf8] px-6 pb-11 pt-[22px] max-[420px]:px-4">
             <div className="flex items-baseline justify-between gap-3">
-              <span className="text-[28px] font-semibold tracking-[-0.04em]">
-                Zoid<i className="not-italic text-accent">.</i>
+              <span className="text-[28px] font-semibold lowercase tracking-[-0.04em]">
+                zoid<i className="not-italic text-accent">.</i>
               </span>
               <span className="text-mut">Order summary</span>
             </div>
@@ -895,6 +1129,10 @@ export function CartPage({
             </div>
             {visibleCart.map((c, i) => {
               const p = getP(c);
+              const [nm, num] = nn(c);
+              const hasCustom = Boolean(c.x);
+              const thumbIdx = hasCustom ? 1 : 0;
+              const thumbUrl = imgSrc(p, thumbIdx);
               return (
                 <div
                   key={`${c.id}-${c.size}-${i}`}
@@ -903,11 +1141,21 @@ export function CartPage({
                   <span className="w-[46px] flex-none">
                     <Pic
                       product={p}
-                      index={1}
+                      index={thumbIdx}
                       className="!aspect-square !w-[46px] !rounded-[8px] !p-[2px] !text-[0px]"
-                    />
+                    >
+                      {hasCustom && (
+                        <JerseyBackPrint
+                          imageUrl={thumbUrl}
+                          name={nm}
+                          number={num}
+                          kit={kit(p)}
+                          isLightShirt={p.lt || !thumbUrl}
+                        />
+                      )}
+                    </Pic>
                   </span>
-                  <span className="min-w-0 flex-1 leading-[1.35]">
+                  <span className="min-w-0 flex-1 break-words leading-[1.35]">
                     {p.n}
                     <small className="block text-[12px] text-mut">
                       Size {c.size} · Qty {c.qty}
@@ -926,7 +1174,7 @@ export function CartPage({
               Customer details
             </div>
             <dl className="mb-1 grid gap-2">
-              <div>
+              <div className="min-w-0">
                 <dt className="text-[11px] text-mut">Name</dt>
                 <dd
                   className={`m-0 break-words font-mono text-[13px] ${!draft.n ? 'text-mut' : ''}`}
@@ -934,7 +1182,7 @@ export function CartPage({
                   {draft.n || 'Not added yet'}
                 </dd>
               </div>
-              <div>
+              <div className="min-w-0">
                 <dt className="text-[11px] text-mut">Phone</dt>
                 <dd
                   className={`m-0 break-words font-mono text-[13px] ${!draft.ph ? 'text-mut' : ''}`}
@@ -942,7 +1190,15 @@ export function CartPage({
                   {draft.ph || 'Not added yet'}
                 </dd>
               </div>
-              <div>
+              <div className="min-w-0">
+                <dt className="text-[11px] text-mut">Email</dt>
+                <dd
+                  className={`m-0 break-words font-mono text-[13px] ${!draft.em ? 'text-mut' : ''}`}
+                >
+                  {draft.em || 'Not added yet'}
+                </dd>
+              </div>
+              <div className="min-w-0">
                 <dt className="text-[11px] text-mut">Deliver to</dt>
                 <dd
                   className={`m-0 break-words font-mono text-[13px] ${
@@ -955,11 +1211,21 @@ export function CartPage({
             </dl>
 
             <hr className="my-4 border-0 border-t-2 border-dashed border-[#bcb6a7]" />
-            <div className="flex justify-between py-[5px] font-mono text-[13px] text-mut">
-              <span>Items</span>
-              <b className="font-semibold text-ink">{money(sub)}</b>
+            <div className="flex justify-between gap-2 py-[5px] font-mono text-[13px] text-mut">
+              <span>Product price</span>
+              <b className="whitespace-nowrap font-semibold text-ink">
+                {money(totals.productTotal)}
+              </b>
             </div>
-            <div className="flex justify-between py-[5px] font-mono text-[13px] text-mut">
+            {totals.customTotal > 0 && (
+              <div className="flex justify-between gap-2 py-[5px] font-mono text-[13px] text-mut">
+                <span>Customisation fee</span>
+                <b className="whitespace-nowrap font-semibold text-ink">
+                  {money(totals.customTotal)}
+                </b>
+              </div>
+            )}
+            <div className="flex justify-between gap-2 py-[5px] font-mono text-[13px] text-mut">
               <span>
                 {draft.opt === 'exp'
                   ? 'Express delivery'
@@ -967,14 +1233,14 @@ export function CartPage({
                     ? 'Pickup'
                     : 'Delivery'}
               </span>
-              <b className="font-semibold text-ink">
+              <b className="whitespace-nowrap font-semibold text-ink">
                 {draft.opt && draft.opt !== 'enq' ? money(fee) : 'Choose an option'}
               </b>
             </div>
-            <div className="mt-3 flex justify-between border-t-2 border-dashed border-[#bcb6a7] pb-[5px] pt-[14px] text-[15px] font-semibold text-ink">
+            <div className="mt-3 flex flex-wrap items-baseline justify-between gap-2 border-t-2 border-dashed border-[#bcb6a7] pb-[5px] pt-[14px] text-[15px] font-semibold text-ink">
               <span>Total</span>
-              <b className="font-sans text-[clamp(26px,3.6vw,32px)] font-extrabold text-accent">
-                {money(sub + fee)}
+              <b className="whitespace-nowrap font-sans text-[clamp(24px,3.6vw,32px)] font-extrabold text-accent">
+                {money(totals.total)}
               </b>
             </div>
 
@@ -992,14 +1258,14 @@ export function CartPage({
             >
               {draft.opt === 'enq'
                 ? 'Chat with us on WhatsApp'
-                : `Review order (${money(sub + fee)})`}
+                : `Review order (${money(totals.total)})`}
             </button>
             <p className="mt-[14px] text-center text-[13px] text-mut">
               Need help? Message us on WhatsApp <b className="text-ink">+{settings.phone}</b>
             </p>
             <div className="receipt-bar" aria-hidden="true" />
             <p className="mt-2 text-center text-[12px] text-mut">
-              Thank you for shopping with Zoid.
+              Thank you for shopping with zoid.
             </p>
           </div>
         </aside>

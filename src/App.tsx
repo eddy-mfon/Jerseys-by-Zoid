@@ -98,7 +98,7 @@ export function App() {
 
   const handleContact = useCallback(() => {
     window.open(
-      `https://wa.me/${db.s.phone}?text=${encodeURIComponent('Hi Zoid, I have a question.')}`,
+      `https://wa.me/${db.s.phone}?text=${encodeURIComponent('Hi zoid, I have a question.')}`,
       '_blank',
       'noopener'
     );
@@ -154,11 +154,42 @@ export function App() {
   }, []);
 
   const handlePlaceOrder = useCallback(
-    ({ no, snap, text }: { no: string; snap: CartLine[]; text: string }) => {
+    ({
+      no,
+      snap,
+      text,
+      d,
+      productTotal,
+      customTotal,
+      fee,
+      total,
+      distKm,
+    }: {
+      no: string;
+      snap: CartLine[];
+      text: string;
+      d: CheckoutDraft;
+      productTotal: number;
+      customTotal: number;
+      fee: number;
+      total: number;
+      distKm?: number | null;
+    }) => {
       setDb((prev) => ({
         ...prev,
         o: [
-          { no, text, status: 'New', pre: snap.some((c) => c.pre) ? 1 : 0 },
+          {
+            no,
+            text,
+            status: 'New',
+            pre: snap.some((c) => c.pre) ? 1 : 0,
+            email: d.em,
+            productTotal,
+            customTotal,
+            deliveryFee: fee,
+            total,
+            distKm: distKm ?? null,
+          },
           ...prev.o,
         ],
       }));

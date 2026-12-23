@@ -1,26 +1,92 @@
+import { LOGOP } from '../data/catalog';
 import { destOf, modeName } from './delivery';
 import { imgSrc, money } from './format';
+import { drawJerseyBackPrintOnCanvas, getContainedRect } from './jerseyPrint';
 import { kit } from './kits';
-import { cfee, linePrice, nn } from './pricing';
+import { calculateOrderTotals, cfee, lineProductTotal, nn } from './pricing';
 import type { CartLine, CheckoutDraft, Product, Settings } from '../types';
+
+/** Word-wraps text cleanly so long names/addresses never overflow or get cut off on the PNG card. */
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number
+): string[] {
+  const raw = String(text || '').trim();
+  if (!raw) return [''];
+  const words = raw.split(/\s+/);
+  const lines: string[] = [];
+  let line = '';
+  for (const word of words) {
+    const test = line ? `${line} ${word}` : word;
+    if (ctx.measureText(test).width <= maxWidth) {
+      line = test;
+    } else {
+      if (line) lines.push(line);
+      // Break overly long unbroken tokens (e.g. email or long URL)
+      if (ctx.measureText(word).width > maxWidth) {
+        let chunk = '';
+        for (const ch of word) {
+          if (ctx.measureText(chunk + ch).width > maxWidth && chunk) {
+            lines.push(chunk);
+            chunk = ch;
+          } else {
+            chunk += ch;
+          }
+        }
+        line = chunk;
+      } else {
+        line = word;
+      }
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
 
 export async function generateCardImg(
   no: string,
   snap: CartLine[],
   d: CheckoutDraft,
   fee: number,
-  total: number,
+  _total: number,
   products: Product[],
   settings: Settings
 ): Promise<string> {
   const getP = (c: CartLine): Product => products.find((p) => p.id === c.id)!;
+  const totals = calculateOrderTotals(snap, products, settings, fee);
+
+  // Measure with an offscreen context first so canvas height fits every wrapped line accurately
+  const measureCv = document.createElement('canvas');
+  const mctx = measureCv.getContext('2d')!;
   const W = 900;
-  const H = 602 + snap.reduce((a, c) => a + (c.x ? 172 : 92), 0);
+  const PAD = 64;
+  const VALUE_X = 230;
+  const VALUE_MAX_W = W - PAD - VALUE_X;
+  const F = (w: number, s: number) => `${w} ${s}px Inter,Arial,sans-serif`;
+
+  const infoRows: Array<[string, string]> = [
+    ['Name', d.n || ''],
+    ['Phone', d.ph || ''],
+    [d.m === 'pick' ? 'Pickup at' : 'Deliver to', destOf(d)],
+  ];
+  mctx.font = F(500, 21);
+  const infoHeights = infoRows.map(([, val]) => {
+    const lines = wrapLines(mctx, val, VALUE_MAX_W);
+    return Math.max(1, lines.length) * 30 + 16;
+  });
+  const infoTotalH = infoHeights.reduce((a, b) => a + b, 0);
+
+  const itemHeights = snap.map((c) => (c.x ? 184 : 112));
+  const itemsTotalH = itemHeights.reduce((a, b) => a + b, 0);
+
+  const summaryRows = totals.customTotal > 0 ? 3 : 2;
+  const H = 160 + 40 + infoTotalH + 40 + itemsTotalH + 34 + summaryRows * 42 + 82 + 80;
+
   const cv = document.createElement('canvas');
   cv.width = W;
   cv.height = H;
   const x = cv.getContext('2d')!;
-  const F = (w: number, s: number) => `${w} ${s}px Inter,Arial,sans-serif`;
 
   const rr = (a: number, b: number, w: number, h: number, r: number, f: string) => {
     x.beginPath();
@@ -39,130 +105,184 @@ export async function generateCardImg(
     b: number,
     f: string,
     c: string,
-    al: CanvasTextAlign = 'left',
-    mw?: number
+    al: CanvasTextAlign = 'left'
   ) => {
     x.font = f;
     x.fillStyle = c;
     x.textAlign = al;
-    x.fillText(s, a, b, mw);
+    x.fillText(s, a, b);
   };
 
   const ln = (y: number) => {
+    x.save();
     x.setLineDash([8, 8]);
     x.strokeStyle = '#b9b4a8';
     x.lineWidth = 2;
     x.beginPath();
-    x.moveTo(64, y);
-    x.lineTo(W - 64, y);
+    x.moveTo(PAD, y);
+    x.lineTo(W - PAD, y);
     x.stroke();
+    x.restore();
   };
 
+  // Load jersey-only images: back (1) when customized, front (0) otherwise
   const ims = await Promise.all(
     snap.map(
       (c) =>
-        new Promise<HTMLImageElement | null>((resolve) => {
-          const u = imgSrc(getP(c), c.x ? 2 : 1);
-          if (!u) return resolve(null);
+        new Promise<{ img: HTMLImageElement | null; url: string }>((resolve) => {
+          const u = imgSrc(getP(c), c.x ? 1 : 0);
+          if (!u) return resolve({ img: null, url: '' });
           const i = new Image();
-          i.onload = () => resolve(i);
-          i.onerror = () => resolve(null);
+          i.onload = () => resolve({ img: i, url: u });
+          i.onerror = () => resolve({ img: null, url: u });
           i.src = u;
         })
     )
   );
 
+  // Wait for Google display fonts so canvas lettering matches DOM preview accurately
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore font loading failures
+    }
+  }
+
   rr(0, 0, W, H, 0, '#f4f2ee');
   rr(30, 30, W - 60, H - 60, 24, '#fff');
-  x.font = F(600, 44);
-  const lw = x.measureText('Zoid').width;
-  t('Zoid', 64, 100, F(600, 44), '#1c211e');
-  t('.', 64 + lw, 100, F(600, 44), '#8a0303');
-  t('DELIVERY CARD', W - 64, 84, F(600, 18), '#6b6e68', 'right');
-  t('Order ' + no, W - 64, 116, F(600, 26), '#8a0303', 'right');
 
-  let y = 150;
+  // Header: LOGO ONLY (never paired with "zoid" text!)
+  if (typeof Path2D !== 'undefined') {
+    x.save();
+    x.translate(PAD, 60);
+    const scale = 58 / 72;
+    x.scale(scale, scale);
+    x.fillStyle = '#1c211e';
+    x.fill(new Path2D(LOGOP), 'evenodd');
+    x.restore();
+  }
+  t('DELIVERY CARD', W - PAD, 82, F(600, 17), '#6b6e68', 'right');
+  t(`Order ${no}`, W - PAD, 114, F(700, 26), '#8a0303', 'right');
+
+  let y = 148;
   ln(y);
-  y += 46;
-  (
-    [
-      ['Name', d.n || ''],
-      ['Phone', d.ph || ''],
-      [d.m === 'pick' ? 'Pickup at' : 'Deliver to', destOf(d)],
-    ] as const
-  ).forEach(([a, b]) => {
-    t(a, 64, y, F(500, 18), '#6b6e68');
-    t(b, 230, y, F(500, 22), '#1c211e', 'left', W - 64 - 230 - 40);
-    y += 42;
+  y += 38;
+
+  // Customer info rows (wrapped cleanly)
+  infoRows.forEach(([label, val], idx) => {
+    t(label, PAD, y, F(500, 18), '#6b6e68');
+    x.font = F(500, 21);
+    x.fillStyle = '#1c211e';
+    x.textAlign = 'left';
+    const lines = wrapLines(x, val, VALUE_MAX_W);
+    lines.forEach((line, li) => {
+      x.fillText(line, VALUE_X, y + li * 30);
+    });
+    y += infoHeights[idx];
   });
 
-  y += 4;
-  ln(y);
+  ln(y + 4);
   y += 30;
 
+  // Items with shared shirt-relative back print and explicit product price + customisation fee
   snap.forEach((c, i) => {
-    const cu = !!c.x;
-    const S = cu ? 132 : 72;
-    const rh = cu ? 172 : 92;
+    const cu = Boolean(c.x);
+    const S = cu ? 148 : 88;
+    const rh = itemHeights[i];
     const pp = getP(c);
-    rr(64, y, S, S, 12, '#ebe8e1');
-    const im = ims[i];
-    if (im) {
-      const q = Math.min(S / im.width, S / im.height);
+    rr(PAD, y, S, S, 12, '#ebe8e1');
+
+    const loaded = ims[i];
+    const imageRect = loaded.img
+      ? getContainedRect(S, S, loaded.img.width, loaded.img.height)
+      : { x: 0, y: 0, width: S, height: S };
+
+    if (loaded.img) {
+      x.save();
       x.globalCompositeOperation = 'multiply';
       x.drawImage(
-        im,
-        64 + (S - im.width * q) / 2,
-        y + (S - im.height * q) / 2,
-        im.width * q,
-        im.height * q
+        loaded.img,
+        PAD + imageRect.x,
+        y + imageRect.y,
+        imageRect.width,
+        imageRect.height
       );
-      x.globalCompositeOperation = 'source-over';
-    }
-    if (cu) {
-      const [a, b] = nn(c);
-      const k = kit(pp);
-      const col = k.c || (pp.lt ? '#1c211e' : '#fff');
-      const fw = k.f === 'Anton' || k.f === 'Bebas Neue' ? 400 : 700;
-      const ff = (z: number) => `${fw} ${z}px "${k.f}",Inter,Arial,sans-serif`;
-      x.save();
-      x.textAlign = 'center';
-      x.fillStyle = col;
-      if (col === '#fff' || k.o) {
-        x.shadowColor = '#0009';
-        x.shadowBlur = 5;
-      }
-      if (a) {
-        x.font = ff(Math.round(S * 0.11));
-        x.fillText(a.toUpperCase(), 64 + S / 2, y + S * 0.27, S - 16);
-      }
-      if (b) {
-        x.font = ff(Math.round(S * 0.4));
-        x.fillText(b, 64 + S / 2, y + S * (a ? 0.62 : 0.52));
-      }
       x.restore();
     }
-    const tx = 64 + S + 24;
-    const mw = W - 64 - tx - 170;
-    t(pp.n, tx, y + (cu ? 38 : 30), F(600, 22), '#1c211e', 'left', mw);
-    t(`Size ${c.size} × ${c.qty}`, tx, y + (cu ? 68 : 58), F(400, 18), '#6b6e68', 'left', mw);
+
     if (cu) {
-      t('Customization: ' + c.x, tx, y + 98, F(600, 18), '#8a0303', 'left', mw);
-      t('+' + money(cfee(c, settings)) + ' each', tx, y + 126, F(400, 18), '#6b6e68', 'left', mw);
+      const [nm, num] = nn(c);
+      drawJerseyBackPrintOnCanvas(
+        x,
+        {
+          x: PAD + imageRect.x,
+          y: y + imageRect.y,
+          width: imageRect.width,
+          height: imageRect.height,
+        },
+        loaded.url || undefined,
+        nm,
+        num,
+        kit(pp),
+        pp.lt || !loaded.url
+      );
     }
-    t(money(linePrice(c, products, settings)), W - 64, y + (cu ? 44 : 42), F(600, 22), '#1c211e', 'right');
+
+    const tx = PAD + S + 24;
+    const prodAmt = lineProductTotal(c, products);
+    const custEach = cfee(c, settings);
+    const custAmt = c.qty * custEach;
+
+    x.font = F(600, 21);
+    x.fillStyle = '#1c211e';
+    x.textAlign = 'left';
+    const nameLines = wrapLines(x, pp.n, W - PAD - tx - 180);
+    t(nameLines[0] || pp.n, tx, y + 30, F(600, 21), '#1c211e');
+    t(`Size ${c.size} · Qty ${c.qty}`, tx, y + 58, F(400, 17), '#6b6e68');
+    t(`Product: ${money(pp.price)} × ${c.qty}`, tx, y + 84, F(400, 17), '#6b6e68');
+
+    // Right column: explicit line amounts
+    t(money(prodAmt), W - PAD, y + 30, F(600, 20), '#1c211e', 'right');
+    if (cu) {
+      t(`Custom: ${c.x}`, tx, y + 114, F(600, 17), '#8a0303');
+      t(`+${money(custEach)} × ${c.qty}`, tx, y + 140, F(400, 17), '#6b6e68');
+      t(`+${money(custAmt)}`, W - PAD, y + 114, F(600, 18), '#8a0303', 'right');
+    }
+
     y += rh;
   });
 
   ln(y);
-  y += 40;
-  t(modeName(d), 64, y, F(500, 20), '#6b6e68');
-  t(money(fee), W - 64, y, F(600, 22), '#1c211e', 'right');
+  y += 38;
+
+  // Explicit totals block — ALWAYS sums to Total
+  t('Product price', PAD, y, F(500, 20), '#6b6e68');
+  t(money(totals.productTotal), W - PAD, y, F(600, 21), '#1c211e', 'right');
+  y += 42;
+
+  if (totals.customTotal > 0) {
+    t('Customisation fee', PAD, y, F(500, 20), '#6b6e68');
+    t(money(totals.customTotal), W - PAD, y, F(600, 21), '#1c211e', 'right');
+    y += 42;
+  }
+
+  t(modeName(d), PAD, y, F(500, 20), '#6b6e68');
+  t(money(totals.deliveryFee), W - PAD, y, F(600, 21), '#1c211e', 'right');
+  y += 58;
+
+  t('Total', PAD, y, F(700, 28), '#1c211e');
+  t(money(totals.total), W - PAD, y + 4, F(800, 40), '#8a0303', 'right');
   y += 62;
-  t('Total', 64, y, F(600, 28), '#1c211e');
-  t(money(total), W - 64, y + 4, F(800, 42), '#8a0303', 'right');
-  y += 64;
-  t(`Send this card to +${settings.phone} on WhatsApp`, W / 2, y, F(500, 18), '#6b6e68', 'center');
+
+  t(
+    `Send this card to +${settings.phone} on WhatsApp`,
+    W / 2,
+    y,
+    F(500, 17),
+    '#6b6e68',
+    'center'
+  );
 
   return cv.toDataURL('image/png');
 }

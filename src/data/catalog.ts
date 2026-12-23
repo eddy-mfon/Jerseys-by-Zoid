@@ -1,6 +1,6 @@
 import type { KnownClub, PlaceEntry, SizeCode } from '../types';
 
-export const SV = 6;
+export const SV = 7;
 
 export const SZ: readonly SizeCode[] = ['S', 'M', 'L', 'XL', 'XXL'];
 
@@ -182,10 +182,15 @@ export const PLACES: PlaceEntry[] = [
     'Ondo', 'Osun', 'Oyo', 'Plateau', 'Sokoto', 'Taraba', 'Yobe', 'Zamfara',
   ].map((a): PlaceEntry => [a + ' State', 'O']),
   ['Rivers State (outside Port Harcourt)', 'O'],
+  ['Abeokuta, Ogun', 'G'],
+  ['Sagamu, Ogun', 'G'],
+  ['Ijebu-Ode, Ogun', 'G'],
+  ['Ota, Ogun', 'G'],
+  ['Covenant University, Ota, Ogun', 'G'],
   ...[
     'Ibadan, Oyo', 'Kano', 'Kaduna', 'Benin City, Edo', 'Enugu', 'Onitsha, Anambra',
     'Aba, Abia', 'Owerri, Imo', 'Warri, Delta', 'Effurun, Delta', 'Sapele, Delta',
-    'Asaba, Delta', 'Abeokuta, Ogun', 'Sagamu, Ogun', 'Ijebu-Ode, Ogun', 'Ota, Ogun',
+    'Asaba, Delta',
     'Ilorin, Kwara', 'Jos, Plateau', 'Calabar, Cross River', 'Uyo, Akwa Ibom',
     'Akure, Ondo', 'Osogbo, Osun', 'Ile-Ife, Osun', 'Ado-Ekiti, Ekiti', 'Maiduguri, Borno',
     'Sokoto', 'Yola, Adamawa', 'Makurdi, Benue', 'Lokoja, Kogi', 'Minna, Niger',

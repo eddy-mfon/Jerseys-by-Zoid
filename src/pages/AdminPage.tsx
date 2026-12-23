@@ -24,19 +24,19 @@ const TABS: readonly AdminTab[] = ['Orders', 'Updates', 'Products', 'Stock', 'Se
 const SETTINGS_FIELDS: ReadonlyArray<[keyof Settings, string]> = [
   ['phone', 'WhatsApp number'],
   ['bank', 'Bank details'],
-  ['baseLocal', 'Lagos and PH doorstep: base fee (covers the first distance step)'],
-  ['stepFee', 'Lagos and PH doorstep: extra fee per step'],
-  ['stepKm', 'Step size in km (e.g. 2.5)'],
-  ['roadF', 'Road factor (straight line x this, e.g. 1.3)'],
-  ['pickLocal', 'Terminal pickup fee (same for every state)'],
-  ['lagosLat', 'Lagos start point (Balogun): latitude'],
-  ['lagosLng', 'Lagos start point (Balogun): longitude'],
-  ['phLat', 'Port Harcourt start point (Haruk Estate Link Road): latitude'],
-  ['phLng', 'Port Harcourt start point (Haruk Estate Link Road): longitude'],
-  ['doorFar', '(Not used: doorstep delivery is Lagos and Rivers only)'],
-  ['pickFar', '(Not used: one pickup fee applies everywhere)'],
-  ['expressExtra', 'Express delivery: extra fee on top of doorstep fee'],
-  ['terms', 'Pickup terminals (State | Terminal name; separate each with a semicolon)'],
+  ['baseLocal', 'Lagos & PH doorstep base fee (first 3 km, configured in deliveryConfig.ts)'],
+  ['stepFee', 'Lagos & PH doorstep extra fee per km (configured in deliveryConfig.ts)'],
+  ['stepKm', 'Distance step in km (configured in deliveryConfig.ts)'],
+  ['roadF', 'Fallback road factor (when Maps API unavailable)'],
+  ['pickLocal', 'GUO terminal pickup fee (flat ₦5,000 nationwide)'],
+  ['lagosLat', 'Lagos origin (Balogun, internal only): latitude'],
+  ['lagosLng', 'Lagos origin (Balogun, internal only): longitude'],
+  ['phLat', 'Port Harcourt origin (Haruk Estate Link Road, internal only): latitude'],
+  ['phLng', 'Port Harcourt origin (Haruk Estate Link Road, internal only): longitude'],
+  ['doorFar', 'Ogun fixed doorstep fee (non-CU, configured in deliveryConfig.ts)'],
+  ['pickFar', '(Matches pickLocal: ₦5,000 nationwide)'],
+  ['expressExtra', 'Express delivery fee (flat ₦7,500, configured in deliveryConfig.ts)'],
+  ['terms', 'GUO terminals note (edit official list in src/data/terminals.ts)'],
   ['cn', 'Customization fee: name only'],
   ['cb', 'Customization fee: name and number'],
 ];
@@ -238,10 +238,10 @@ function ProductEditor({
         <input value={ps} onChange={(e) => setPs(e.target.value)} />
       </label>
 
-      {(['Model', 'Front', 'Back'] as const).map((label, i) => (
+      {(['Front', 'Back'] as const).map((label, i) => (
         <label key={label} className="mb-3 flex items-center gap-3">
           <span className="grid h-16 w-16 flex-none place-items-center overflow-hidden rounded-[10px] bg-card">
-            {img[i] && <img src={img[i]} alt="" className="h-full w-full object-cover" />}
+            {img[i] && <img src={img[i]} alt="" className="h-full w-full object-contain" />}
           </span>
           <span className="flex-1">
             {label} photo
@@ -648,7 +648,7 @@ export function AdminPage({
                     key={p.id}
                     className="grid min-w-0 content-start gap-1 rounded-[14px] border border-line bg-white p-[10px]"
                   >
-                    <Pic product={p} index={1} className="mb-1" />
+                    <Pic product={p} index={0} className="mb-1" />
                     <b className="break-words font-medium">{p.n}</b>
                     <span className="text-mut">
                       {money(p.price)} · {p.pub ? 'Published' : 'Hidden'}

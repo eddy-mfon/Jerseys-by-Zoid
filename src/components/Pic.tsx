@@ -10,7 +10,7 @@ interface PicProps {
 }
 
 export const Pic = forwardRef<HTMLDivElement, PicProps>(function Pic(
-  { product, index = 1, className = '', children },
+  { product, index = 0, className = '', children },
   ref
 ) {
   const u = imgSrc(product, index);
@@ -18,7 +18,6 @@ export const Pic = forwardRef<HTMLDivElement, PicProps>(function Pic(
   const classes = [
     'pic',
     u ? '' : po ? 'oo' : 'ph',
-    index === 0 ? 'cov' : '',
     product.lt ? 'lt' : '',
     className,
   ]
