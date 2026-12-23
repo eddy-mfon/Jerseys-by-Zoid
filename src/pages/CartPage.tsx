@@ -102,12 +102,30 @@ function DeliveryCardView({
   }, [no, snap, d, fee, total, products, settings]);
 
   const downloadDataUrl = (u: string) => {
-    const a = document.createElement('a');
-    a.href = u;
-    a.download = `zoid-delivery-card-${no}.png`;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    const filename = `zoid-delivery-card-${no}.png`;
+    // Prefer Blob URLs so mobile Safari / Chrome save PNGs reliably instead of choking on long data URLs.
+    try {
+      const b = atob(u.split(',')[1]);
+      const a = new Uint8Array(b.length);
+      for (let k = 0; k < b.length; k++) a[k] = b.charCodeAt(k);
+      const blob = new Blob([a], { type: 'image/png' });
+      const blobUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
+      return;
+    } catch {
+      const link = document.createElement('a');
+      link.href = u;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+    }
   };
 
   const ensureImg = async () => {
@@ -132,13 +150,10 @@ function DeliveryCardView({
     cardFile && typeof navWithShare.canShare === 'function' && navWithShare.canShare({ files: [cardFile] })
   );
 
-  const handleWhatsApp = () => {
-    // Open WhatsApp directly on both mobile and desktop (avoid hijacking into the OS share sheet).
-    window.open(waUrl, '_blank', 'noopener');
+  const handleWhatsAppLinkClick = () => {
+    // Anchor href handles opening WhatsApp directly without mobile popup blocking.
+    // Open the follow-up modal so the customer can download or share the delivery card image.
     setShowModal(true);
-    if (cardUrl) {
-      window.setTimeout(() => downloadDataUrl(cardUrl), 250);
-    }
   };
 
   const handleShareCard = () => {
@@ -298,25 +313,48 @@ function DeliveryCardView({
 
       <hr className="my-[26px] border-0 border-t-2 border-dashed border-[#9f9a8c]" />
       <div className="mt-0 flex flex-wrap items-center justify-center gap-[10px]">
-        <button type="button" className="wab" onClick={handleWhatsApp}>
+        <a
+          href={waUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="wab no-underline"
+          onClick={handleWhatsAppLinkClick}
+        >
           <Icon name="wa" size={24} />
           <span>Continue purchase on WhatsApp</span>
           <span className="arr">
             <Icon name="r" size={18} />
           </span>
-        </button>
-        <button
-          type="button"
-          onClick={handleDownload}
-          className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
-        >
-          <Icon name="dn" size={18} /> Download delivery card
-        </button>
+        </a>
+        {canShareFile ? (
+          <button
+            type="button"
+            onClick={handleShareCard}
+            className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
+          >
+            <Icon name="dn" size={18} /> Send with card image
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={handleDownload}
+            className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
+          >
+            <Icon name="dn" size={18} /> Download delivery card
+          </button>
+        )}
       </div>
       <p className="mt-[14px] text-[13px] text-mut">
-        Tapping the button opens your WhatsApp chat with <b className="text-ink">+{num}</b> right
-        away with your order details filled in, and saves your delivery card so you can attach it
-        in the chat.
+        <b className="text-ink">Continue purchase on WhatsApp</b> opens our chat directly with{' '}
+        <b className="text-ink">+{num}</b> and your order text filled in (attach the saved card
+        inside WhatsApp).
+        {canShareFile && (
+          <>
+            {' '}
+            Or tap <b className="text-ink">Send with card image</b> on your phone to attach the PNG
+            delivery card automatically via the share sheet.
+          </>
+        )}
       </p>
 
       {showModal && (
@@ -578,7 +616,7 @@ export function CartPage({
 
   const renderDeliveryBody = (mode: DeliveryMode) => {
     const z = draft.st ? stZ(draft.st) : 'O';
-    const areaList = draft.st ? areasOf(z) : [];
+    const areaList = draft.st ? areasOf(z, draft.st) : [];
     const currentCalc = calculateDeliveryFee({
       state: draft.st || '',
       mode,
@@ -588,6 +626,7 @@ export function CartPage({
     });
 
     const isDistanceZone = mode === 'door' && (z === 'L' || z === 'P');
+    const isCapitalZone = mode === 'door' && z === 'O';
 
     return (
       <div className="border-t border-line px-[14px] pb-4 pt-1">
@@ -673,18 +712,27 @@ export function CartPage({
         {draft.dt && (
           <>
             <label className="mt-3 block">
-              Nearest area <span className="text-mut">(optional, helps us price your delivery)</span>
+              {isCapitalZone ? 'City / town' : 'Nearest area'}{' '}
+              <span className="text-mut">
+                {isCapitalZone
+                  ? '(optional — helps us price distance from the state capital)'
+                  : '(optional, helps us price your delivery)'}
+              </span>
               <input
                 name="ar"
                 list="arl"
                 value={draft.ar || ''}
                 onChange={(e) => update({ ar: e.target.value })}
                 placeholder={
-                  z === 'G'
-                    ? 'e.g. Ota, Abeokuta'
-                    : z === 'P'
-                      ? 'Start typing, e.g. GRA Phase 2'
-                      : 'Start typing, e.g. Yaba'
+                  isCapitalZone
+                    ? areaList.length >= 2
+                      ? `e.g. ${areaList[0]}, ${areaList[1]}`
+                      : 'Start typing your town or city'
+                    : z === 'G'
+                      ? 'e.g. Ota, Abeokuta'
+                      : z === 'P'
+                        ? 'Start typing, e.g. GRA Phase 2'
+                        : 'Start typing, e.g. Yaba'
                 }
                 autoComplete="off"
               />
@@ -699,6 +747,15 @@ export function CartPage({
                 {currentCalc.basis === 'distance' && currentCalc.distanceKm != null
                   ? `Estimated delivery fee: ${money(currentCalc.fee)} (${currentCalc.distanceKm} km from nearest dispatch).`
                   : `Standard fixed delivery fee applies: ${money(currentCalc.fee)}. Add your nearest area for a distance estimate.`}
+              </p>
+            )}
+            {isCapitalZone && (
+              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
+                {currentCalc.basis === 'capital_distance' && currentCalc.distanceKm != null
+                  ? `Estimated doorstep delivery: ${money(currentCalc.fee)} (${money(DELIVERY_CONFIG.distance.capitalBaseFee)} ${currentCalc.capitalName || 'capital'} base + ~${currentCalc.distanceKm} km distance fee${currentCalc.matchedTown ? ` to ${currentCalc.matchedTown}` : ''}).`
+                  : currentCalc.distanceKm === 0 && currentCalc.capitalName
+                    ? `State capital doorstep delivery (${currentCalc.capitalName}): ${money(currentCalc.fee)}.`
+                    : `${money(DELIVERY_CONFIG.distance.capitalBaseFee)} in ${currentCalc.capitalName || 'the state capital'}. Enter your town/area if you are outside ${currentCalc.capitalName || 'the capital'} so distance pricing is added.`}
               </p>
             )}
             {mode === 'door' && currentCalc.basis === 'cu' && (
@@ -1025,15 +1082,18 @@ export function CartPage({
               Your state *
               <select
                 name="st"
+                autoComplete="off"
                 value={draft.st || ''}
                 onChange={(e) => {
                   const st = e.target.value;
+                  // Never auto-select delivery mode or pickup state — let the customer choose explicitly.
                   update({
                     st,
-                    opt: !st ? '' : stZ(st) === 'O' ? 'pick' : 'door',
+                    opt: '',
                     dt: '',
                     tm: '',
-                    pt: st,
+                    pt: '',
+                    ar: '',
                   });
                 }}
               >
@@ -1046,12 +1106,10 @@ export function CartPage({
             {draft.st && zone && (
               <p
                 role="status"
-                className={`mt-[2px] text-[13px] font-bold tracking-[0.02em] ${
-                  zone === 'O' ? 'text-[#c2570c]' : 'text-[#1f7a3a]'
-                }`}
+                className="mt-[2px] text-[13px] font-bold tracking-[0.02em] text-[#1f7a3a]"
               >
                 {zone === 'O'
-                  ? `Direct hand delivery is unavailable in ${draft.st}. You can select GUO terminal pickup below.`
+                  ? `Doorstep delivery (${money(DELIVERY_CONFIG.distance.capitalBaseFee)} from state capital + distance fee) and GUO pickup are available in ${draft.st}!`
                   : `Direct hand delivery is available in ${draft.st}!`}
               </p>
             )}
@@ -1070,34 +1128,6 @@ export function CartPage({
               <p className="text-mut">
                 Choose your state above to see how we can get your order to you.
               </p>
-            ) : zone === 'O' ? (
-              <>
-                <div className="mb-[14px] rounded-[10px] border border-[#f0c7a0] bg-[#fdf1e6] px-[14px] py-3 text-[#8a4b12]">
-                  <b>We do not deliver directly to {draft.st}</b>
-                  <br />
-                  No worries, you can still get your order by picking it up from a GUO terminal near
-                  you. Choose your nearest GUO terminal below.
-                </div>
-                <p className="mb-[10px] text-[14px] text-mut">Available options for {draft.st}:</p>
-                {renderOpt(
-                  'pick',
-                  'GUO terminal pickup',
-                  'Collect it at a GUO terminal in your selected state',
-                  `Pickup ${money(DELIVERY_CONFIG.flat.pickupFee)}`,
-                  renderPickupBody()
-                )}
-                {renderOpt(
-                  'enq',
-                  'For further enquiry',
-                  'Not sure about delivery to your area? Chat with us on WhatsApp and we will sort it out.',
-                  'WhatsApp',
-                  <div className="border-t border-line px-[14px] pb-4 pt-1">
-                    <p className="mt-[14px] text-[13px] text-mut">
-                      Press the button below and we will open a WhatsApp chat with us.
-                    </p>
-                  </div>
-                )}
-              </>
             ) : (
               <>
                 <p className="mb-[10px] text-[14px] text-mut">Available options for {draft.st}:</p>
@@ -1106,7 +1136,9 @@ export function CartPage({
                   'Straight to your doorstep',
                   zone === 'G'
                     ? 'Direct delivery in Ogun State (fixed rate; CU kept separate)'
-                    : 'Direct delivery to your doorstep (priced by road distance when available)',
+                    : zone === 'O'
+                      ? `${money(DELIVERY_CONFIG.distance.capitalBaseFee)} in the state capital + distance fee outside the capital`
+                      : 'Direct delivery to your doorstep (priced by road distance when available)',
                   money(
                     calculateDeliveryFee({
                       state: draft.st,
@@ -1132,6 +1164,18 @@ export function CartPage({
                   `Pickup ${money(DELIVERY_CONFIG.flat.pickupFee)}`,
                   renderPickupBody()
                 )}
+                {zone === 'O' &&
+                  renderOpt(
+                    'enq',
+                    'For further enquiry',
+                    'Not sure about delivery to your area? Chat with us on WhatsApp and we will sort it out.',
+                    'WhatsApp',
+                    <div className="border-t border-line px-[14px] pb-4 pt-1">
+                      <p className="mt-[14px] text-[13px] text-mut">
+                        Press the button below and we will open a WhatsApp chat with us.
+                      </p>
+                    </div>
+                  )}
               </>
             )}
           </div>

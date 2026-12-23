@@ -18,11 +18,13 @@ export const DIRECT_DELIVERY_STATES = [
 ] as const;
 
 export const DELIVERY_CONFIG = {
-  /** Standard doorstep distance pricing (applies ONLY to Lagos & Port Harcourt non-CU orders). */
+  /** Standard doorstep distance pricing. */
   distance: {
-    /** Fee covering the first `baseKm` kilometres (₦). */
+    /** Fee covering the first `baseKm` kilometres in Lagos & PH (₦). */
     baseFee: 1500,
-    /** Distance included in `baseFee` (km). */
+    /** Base doorstep fee at the state capital for all other states (₦). */
+    capitalBaseFee: 5000,
+    /** Distance included in base fee before per-km charges start (km). */
     baseKm: 3,
     /** Extra fee charged per kilometre beyond `baseKm` (₦). */
     extraPerKm: 200,

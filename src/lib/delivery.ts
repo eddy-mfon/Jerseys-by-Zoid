@@ -1,5 +1,6 @@
 import { PLACES } from '../data/catalog';
 import { DELIVERY_CONFIG, isCovenantUniversity } from '../data/deliveryConfig';
+import { getStateCapitalInfo, getTownSuggestionsForState } from '../data/stateCapitals';
 import { findGuoTerminals, formatTerminalLabel, type GuoTerminal } from '../data/terminals';
 import { norm, score } from './search';
 import type { CheckoutDraft, DeliveryMode, Settings, Zone } from '../types';
@@ -30,8 +31,10 @@ export const stZ = (s: string): Zone =>
 
 export const isDirectDeliveryState = (state: string): boolean => stZ(state) !== 'O';
 
-export const areasOf = (z: Zone): string[] =>
-  PLACES.filter((p) => p[1] === z).map((p) => p[0]);
+export const areasOf = (z: Zone, state = ''): string[] => {
+  if (z === 'O' && state) return getTownSuggestionsForState(state);
+  return PLACES.filter((p) => p[1] === z).map((p) => p[0]);
+};
 
 /** Returns all internal supplier dispatch origin points (never expose labels/coords to customers). */
 export const allSupplierOrigins = (): Array<{ lat: number; lng: number }> => [
@@ -110,10 +113,78 @@ export const distanceFeeFromKm = (km: number): number => {
   return Math.round(raw / roundTo) * roundTo;
 };
 
+/**
+ * State-capital doorstep fee rule:
+ * ₦5,000 inside the state capital (first `baseKm` km), plus ₦200/extra km from the capital,
+ * rounded to the nearest ₦100.
+ */
+export const capitalDistanceFeeFromKm = (km: number): number => {
+  const { capitalBaseFee, baseKm, extraPerKm, roundTo } = DELIVERY_CONFIG.distance;
+  const safeKm = Math.max(0, Number(km) || 0);
+  if (safeKm <= baseKm) return capitalBaseFee;
+  const extra = Math.round(((safeKm - baseKm) * extraPerKm) / roundTo) * roundTo;
+  return capitalBaseFee + extra;
+};
+
+/** Resolves a customer's town/area distance (road km) from the state's capital. */
+export const kmFromStateCapital = (
+  state: string,
+  area?: string,
+  address?: string
+): { km: number | null; matchedTown: string | null; isCapital: boolean; capital: string } | null => {
+  const info = getStateCapitalInfo(state);
+  if (!info) return null;
+  const query = norm(`${area || ''} ${address || ''}`);
+  if (!query) {
+    return { km: null, matchedTown: null, isCapital: false, capital: info.capital };
+  }
+
+  const capNorm = norm(info.capital);
+  const townHits = info.towns
+    .map((t) => ({ t, n: norm(t.name) }))
+    .filter(({ n }) => n.length >= 3 && query.includes(n))
+    .sort((a, b) => b.n.length - a.n.length);
+
+  // Prefer a specific non-capital town match if present (e.g. "Eket" even if "Uyo Road" appears)
+  if (townHits.length > 0) {
+    const { t } = townHits[0];
+    const straightKm = hav(info.lat, info.lng, t.lat, t.lng);
+    const roadKm = Math.round(straightKm * DELIVERY_CONFIG.distance.fallbackRoadFactor * 10) / 10;
+    return { km: roadKm, matchedTown: t.name, isCapital: false, capital: info.capital };
+  }
+
+  if (capNorm && query.includes(capNorm)) {
+    return { km: 0, matchedTown: info.capital, isCapital: true, capital: info.capital };
+  }
+
+  // Fuzzy match against known towns in this state
+  const fuzzy = info.towns
+    .map((t) => ({ t, s: score(query, t.name, '') }))
+    .filter((x): x is { t: typeof x.t; s: number } => x.s != null)
+    .sort((a, b) => a.s - b.s)[0];
+  if (fuzzy) {
+    const straightKm = hav(info.lat, info.lng, fuzzy.t.lat, fuzzy.t.lng);
+    const roadKm = Math.round(straightKm * DELIVERY_CONFIG.distance.fallbackRoadFactor * 10) / 10;
+    return { km: roadKm, matchedTown: fuzzy.t.name, isCapital: false, capital: info.capital };
+  }
+
+  return { km: null, matchedTown: null, isCapital: false, capital: info.capital };
+};
+
 export interface DeliveryFeeResult {
   fee: number;
-  basis: 'pickup' | 'express' | 'cu' | 'ogun' | 'distance' | 'fallback';
+  basis:
+    | 'pickup'
+    | 'express'
+    | 'cu'
+    | 'ogun'
+    | 'distance'
+    | 'capital'
+    | 'capital_distance'
+    | 'fallback';
   distanceKm: number | null;
+  capitalName?: string;
+  matchedTown?: string | null;
 }
 
 /**
@@ -126,7 +197,8 @@ export interface DeliveryFeeResult {
  * - Ogun State (non-CU): fixed fee (never priced by distance).
  * - Standard doorstep in Lagos & Port Harcourt: priced per km from the NEAREST supplier origin
  *   (₦1,500 first 3 km + ₦200/extra km, rounded to nearest ₦100).
- *   If area/distance cannot be worked out, charges the fixed fallback fee.
+ * - Standard doorstep in all other states: ₦5,000 in the state capital, plus ₦200/extra km
+ *   beyond the capital (rounded to nearest ₦100). E.g. Uyo = ₦5,000; Eket = ₦5,000 + distance fee.
  */
 export function calculateDeliveryFee(args: {
   state: string;
@@ -182,7 +254,37 @@ export function calculateDeliveryFee(args: {
     };
   }
 
-  return { fee: DELIVERY_CONFIG.flat.pickupFee, basis: 'pickup', distanceKm: null };
+  // All other states: ₦5,000 at state capital + distance pricing outside capital
+  const capRes = kmFromStateCapital(state, area, address);
+  if (capRes) {
+    if (roadDistanceKm != null && Number.isFinite(roadDistanceKm) && roadDistanceKm >= 0) {
+      return {
+        fee: capitalDistanceFeeFromKm(roadDistanceKm),
+        basis: roadDistanceKm > DELIVERY_CONFIG.distance.baseKm ? 'capital_distance' : 'capital',
+        distanceKm: roadDistanceKm,
+        capitalName: capRes.capital,
+        matchedTown: capRes.matchedTown,
+      };
+    }
+    if (!capRes.isCapital && capRes.km != null && capRes.km > DELIVERY_CONFIG.distance.baseKm) {
+      return {
+        fee: capitalDistanceFeeFromKm(capRes.km),
+        basis: 'capital_distance',
+        distanceKm: capRes.km,
+        capitalName: capRes.capital,
+        matchedTown: capRes.matchedTown,
+      };
+    }
+    return {
+      fee: DELIVERY_CONFIG.distance.capitalBaseFee,
+      basis: 'capital',
+      distanceKm: capRes.isCapital ? 0 : null,
+      capitalName: capRes.capital,
+      matchedTown: capRes.matchedTown,
+    };
+  }
+
+  return { fee: DELIVERY_CONFIG.distance.capitalBaseFee, basis: 'capital', distanceKm: null };
 }
 
 /** Convenience wrapper returning just the numeric fee. */
