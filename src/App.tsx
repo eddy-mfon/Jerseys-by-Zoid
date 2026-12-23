@@ -113,6 +113,7 @@ export function App() {
       nm,
       no,
       pre,
+      customImg,
     }: {
       product: Product;
       size: string;
@@ -120,6 +121,7 @@ export function App() {
       nm: string;
       no: string;
       pre: boolean;
+      customImg?: string;
     }) => {
       setDb((prev) =>
         prev.p.some((x) => x.id === product.id)
@@ -136,6 +138,7 @@ export function App() {
           no,
           x: [nm, no].filter(Boolean).join(' '),
           pre: pre ? 1 : 0,
+          ...(customImg ? { customImg } : {}),
         },
       ]);
     },
@@ -221,6 +224,20 @@ export function App() {
     setDb((prev) => ({
       ...prev,
       o: prev.o.map((o, i) => (i === idx ? { ...o, status } : o)),
+    }));
+  }, []);
+
+  const handleMarkSupplierSent = useCallback((idx: number, supplier: 'lagos' | 'ph') => {
+    const now = Date.now();
+    setDb((prev) => ({
+      ...prev,
+      o: prev.o.map((o, i) =>
+        i === idx
+          ? supplier === 'lagos'
+            ? { ...o, sentToLagosAt: now }
+            : { ...o, sentToPhAt: now }
+          : o
+      ),
     }));
   }, []);
 
@@ -366,6 +383,7 @@ export function App() {
           onTabChange={setAdminTab}
           onLogout={() => setRole('')}
           onOrderStatus={handleOrderStatus}
+          onMarkSupplierSent={handleMarkSupplierSent}
           onApproveUpdate={handleApproveUpdate}
           onRejectUpdate={handleRejectUpdate}
           onSaveProduct={handleSaveProduct}

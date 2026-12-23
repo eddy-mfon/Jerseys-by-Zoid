@@ -35,6 +35,8 @@ export function initDb(): Database {
     u: [],
     s: {
       phone: '2348111085097',
+      lagosSupplierPhone: '2349133592537',
+      phSupplierPhone: '2349035432817',
       bank: '[Bank name], [Account number]',
       Lagos: DELIVERY_CONFIG.fallback.lagos,
       'Port Harcourt': DELIVERY_CONFIG.fallback.portHarcourt,
@@ -85,7 +87,12 @@ export function initDb(): Database {
     ...existingSettings,
   };
   if (db.s.phone === '2348111085090') db.s.phone = '2348111085097';
-  // Keep delivery rates synchronized with DELIVERY_CONFIG (express ₦7,500, pickup ₦5,000, distance ₦1,500 + ₦200/km)
+  if (!db.s.lagosSupplierPhone) db.s.lagosSupplierPhone = '2349133592537';
+  if (!db.s.phSupplierPhone) db.s.phSupplierPhone = '2349035432817';
+  // Keep delivery rates synchronized with DELIVERY_CONFIG (express ₦7,500, pickup ₦5,000, all doorstep base ₦5,000 + ₦200/km)
+  db.s.Lagos = DELIVERY_CONFIG.fallback.lagos;
+  db.s['Port Harcourt'] = DELIVERY_CONFIG.fallback.portHarcourt;
+  db.s.doorFar = DELIVERY_CONFIG.fallback.ogunFixedFee;
   db.s.pickLocal = DELIVERY_CONFIG.flat.pickupFee;
   db.s.pickFar = DELIVERY_CONFIG.flat.pickupFee;
   db.s.baseLocal = DELIVERY_CONFIG.distance.baseFee;

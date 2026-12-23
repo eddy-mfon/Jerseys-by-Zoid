@@ -133,11 +133,11 @@ export function findProducts(products: Product[], qs: string, lgF = ''): SearchR
 
   products.filter(ok).forEach((p) => seen.add(core(p.n)));
 
-  const cand: Array<{ n: string; l: string }> = [
-    ...KNOWN.map(([n, l]) => ({ n, l })),
+  const cand: Array<{ n: string; l: string; product?: Product }> = [
     ...products
       .filter((p) => p.cat !== 'Zoid Specials' && p.pub && isPre(p))
-      .map((p) => ({ n: clubOf(p.n), l: p.league })),
+      .map((p) => ({ n: clubOf(p.n), l: p.league, product: p })),
+    ...KNOWN.map(([n, l]) => ({ n, l })),
   ];
 
   cand.forEach((c) => {
@@ -145,8 +145,16 @@ export function findProducts(products: Product[], qs: string, lgF = ''): SearchR
     if (seen.has(k)) return;
     seen.add(k);
     if (lgF && c.l !== lgF) return;
-    const s = score(t, c.n, c.l);
-    if (s != null) pre.push([s, mkv(c.n, c.l)]);
+    const s = score(t, c.product ? c.product.n : c.n, c.l);
+    if (s != null) {
+      if (c.product && (c.product.img?.[0] || c.product.img?.[1])) {
+        pre.push([s, { ...c.product, pre: true, href: `#p${c.product.id}` }]);
+      } else if (c.product) {
+        pre.push([s, { ...c.product, pre: true, href: `#p${c.product.id}` }]);
+      } else {
+        pre.push([s, mkv(c.n, c.l)]);
+      }
+    }
   });
 
   const srt = (a: Array<[number, Product]>): Product[] =>

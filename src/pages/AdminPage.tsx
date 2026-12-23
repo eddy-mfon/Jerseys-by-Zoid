@@ -17,6 +17,7 @@ interface AdminPageProps {
   onTabChange: (t: AdminTab) => void;
   onLogout: () => void;
   onOrderStatus: (index: number, status: string) => void;
+  onMarkSupplierSent: (index: number, supplier: 'lagos' | 'ph') => void;
   onApproveUpdate: (u: StockUpdate) => void;
   onRejectUpdate: (id: number) => void;
   onSaveProduct: (product: Product) => void;
@@ -52,14 +53,33 @@ const SETTING_SECTIONS: SettingSectionDef[] = [
     fields: [
       {
         key: 'phone',
-        label: 'WhatsApp number',
-        helper: 'Include country code without +, e.g. 2348111085097',
+        label: 'Admin WhatsApp number',
+        helper: 'Customers send the full delivery card here. Include country code without +, e.g. 2348111085097',
       },
       {
         key: 'bank',
         label: 'Bank details',
         helper: 'Account name, bank and number for transfers',
         fullWidth: true,
+      },
+    ],
+  },
+  {
+    id: 'suppliers',
+    title: 'Supplier WhatsApp Contacts',
+    description:
+      'Used by the admin to forward price-free supplier dispatch cards (jersey, size & delivery location only) for pre-orders and dispatch.',
+    badge: 'No price sent',
+    fields: [
+      {
+        key: 'lagosSupplierPhone',
+        label: 'Lagos supplier WhatsApp',
+        helper: 'Optional — include country code without +, e.g. 2348012345678',
+      },
+      {
+        key: 'phSupplierPhone',
+        label: 'Port Harcourt supplier WhatsApp',
+        helper: 'Optional — include country code without +, e.g. 2348098765432',
       },
     ],
   },
@@ -188,6 +208,11 @@ const ALL_SETTING_KEYS: Array<keyof Settings> = SETTING_SECTIONS.flatMap((sec) =
   sec.fields.map((f) => f.key)
 );
 
+const OPTIONAL_SETTING_KEYS: ReadonlySet<keyof Settings> = new Set([
+  'lagosSupplierPhone',
+  'phSupplierPhone',
+]);
+
 const NUMERIC_SETTING_KEYS: ReadonlyArray<keyof Settings> = [
   'baseLocal',
   'stepFee',
@@ -218,6 +243,8 @@ function AdminOrderDetailModal({
   products,
   settings,
   onStatusChange,
+  onMarkSupplierSent,
+  onGoSettings,
   onClose,
   onToast,
 }: {
@@ -226,11 +253,14 @@ function AdminOrderDetailModal({
   products: Product[];
   settings: Settings;
   onStatusChange: (index: number, status: string) => void;
+  onMarkSupplierSent: (index: number, supplier: 'lagos' | 'ph') => void;
+  onGoSettings: () => void;
   onClose: () => void;
   onToast: (msg: string) => void;
 }) {
   const [viewMode, setViewMode] = useState<'admin' | 'supplier'>('admin');
   const items = order.items || [];
+  const isPreOrder = Boolean(order.pre) || items.some((c) => Boolean(c.pre));
 
   const handleCopyText = () => {
     if (navigator.clipboard?.writeText) {
@@ -283,6 +313,25 @@ function AdminOrderDetailModal({
           )}
         </div>
 
+        {/* Two-step pre-order dispatch guidance */}
+        {isPreOrder && (
+          <div className="mb-4 rounded-[14px] border border-accent/30 bg-[#fff6f6] px-3.5 py-2.5 text-[12.5px] text-ink">
+            <b className="text-accent">Pre-order workflow:</b>{' '}
+            <span>
+              1. Full delivery card goes to admin WhatsApp (+{settings.phone}).{' '}
+              2. Forward the{' '}
+              <button
+                type="button"
+                onClick={() => setViewMode('supplier')}
+                className="min-h-0 border-0 bg-transparent p-0 font-semibold text-accent underline shadow-none hover:translate-y-0 hover:shadow-none"
+              >
+                price-free supplier card
+              </button>{' '}
+              to Lagos &amp; Port Harcourt suppliers.
+            </span>
+          </div>
+        )}
+
         {/* Toggle between Full Admin View and Limited Supplier Delivery Card */}
         <div className="mb-4 inline-flex rounded-full border border-line bg-white p-1">
           <button
@@ -303,12 +352,24 @@ function AdminOrderDetailModal({
                 : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
             }`}
           >
-            Supplier card
+            Supplier card (No price)
           </button>
         </div>
 
         {viewMode === 'supplier' ? (
-          <SupplierDeliveryCardContent order={order} products={products} onToast={onToast} />
+          <SupplierDeliveryCardContent
+            order={order}
+            products={products}
+            onToast={onToast}
+            adminDispatch={{
+              lagosPhone: settings.lagosSupplierPhone,
+              phPhone: settings.phSupplierPhone,
+              sentToLagosAt: order.sentToLagosAt,
+              sentToPhAt: order.sentToPhAt,
+              onMarkSent: (supplier) => onMarkSupplierSent(orderIndex, supplier),
+              onGoSettings,
+            }}
+          />
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-4 rounded-[16px] border border-line bg-white p-4 max-[580px]:grid-cols-1">
@@ -389,10 +450,16 @@ function AdminOrderDetailModal({
                         <div className="min-w-0">
                           <b className="block font-semibold text-ink">
                             {c.qty} × {p ? p.n : `Jersey #${c.id}`}
+                            {Boolean(c.pre) && (
+                              <span className="ml-2 inline-block rounded-full bg-accent px-2 py-[1px] align-middle text-[9.5px] font-bold uppercase tracking-[0.04em] text-white">
+                                Pre-order
+                              </span>
+                            )}
                           </b>
                           <span className="text-[12px] text-mut">
                             Size {c.size}
                             {c.x ? ` · Print: ${c.x}` : ''}
+                            {c.customImg ? ' · Uploaded photo' : ''}
                           </span>
                         </div>
                         {p && (
@@ -456,7 +523,7 @@ function AdminOrderDetailModal({
                 onClick={() => setViewMode('supplier')}
                 className="btn-arrow inline-flex flex-1 items-center justify-center gap-1.5 border-ink bg-ink text-[14px] font-medium text-white hover:border-accent hover:bg-accent"
               >
-                View supplier card <Icon name="r" size={15} />
+                Send to suppliers (No price) <Icon name="r" size={15} />
               </button>
             </div>
           </div>
@@ -711,6 +778,7 @@ export function AdminPage({
   onTabChange,
   onLogout,
   onOrderStatus,
+  onMarkSupplierSent,
   onApproveUpdate,
   onRejectUpdate,
   onSaveProduct,
@@ -736,8 +804,11 @@ export function AdminPage({
     const trimmed = Object.fromEntries(
       ALL_SETTING_KEYS.map((k) => [k, (settingsDraft[k] ?? '').trim()])
     );
-    if (Object.values(trimmed).some((v) => !v)) {
-      onToast('Please fill in every field.');
+    const missingRequired = ALL_SETTING_KEYS.some(
+      (k) => !OPTIONAL_SETTING_KEYS.has(k) && !trimmed[k]
+    );
+    if (missingRequired) {
+      onToast('Please fill in every required field.');
       return;
     }
     const next: Settings = { ...db.s, ...trimmed };
@@ -951,6 +1022,20 @@ export function AdminPage({
                           <b className="mt-0.5 block truncate text-[14.5px] font-semibold text-ink">
                             {jerseyTitle}
                           </b>
+                          {(order.sentToLagosAt || order.sentToPhAt) && (
+                            <div className="mt-1 flex flex-wrap gap-1">
+                              {order.sentToLagosAt && (
+                                <span className="rounded-full bg-[#e3f3e6] px-2 py-[1px] text-[10px] font-semibold text-[#1f5a2c]">
+                                  Lagos ✓
+                                </span>
+                              )}
+                              {order.sentToPhAt && (
+                                <span className="rounded-full bg-[#e3f3e6] px-2 py-[1px] text-[10px] font-semibold text-[#1f5a2c]">
+                                  PH ✓
+                                </span>
+                              )}
+                            </div>
+                          )}
                           <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[13px]">
                             <span className="font-semibold text-accent">
                               {order.total != null ? money(order.total) : 'View'}
@@ -1309,6 +1394,12 @@ export function AdminPage({
           products={db.p}
           settings={db.s}
           onStatusChange={onOrderStatus}
+          onMarkSupplierSent={onMarkSupplierSent}
+          onGoSettings={() => {
+            setSelectedOrderIdx(null);
+            setEditing(null);
+            onTabChange('Settings');
+          }}
           onClose={() => setSelectedOrderIdx(null)}
           onToast={onToast}
         />

@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EmptyState } from '../components/EmptyState';
 import { Icon, ZoidLogoMark } from '../components/Icons';
-import { JerseyBackPrint } from '../components/JerseyBackPrint';
 import { Modal } from '../components/Modal';
-import { Pic } from '../components/Pic';
+import { CartLineJerseyPreview } from '../components/SupplierDeliveryCardModal';
 import { STATES } from '../data/catalog';
 import { DELIVERY_CONFIG } from '../data/deliveryConfig';
 import { formatTerminalLabel } from '../data/terminals';
@@ -17,16 +16,19 @@ import {
   stZ,
   zCity,
 } from '../lib/delivery';
-import { imgSrc, money, sizes } from '../lib/format';
-import { kit } from '../lib/kits';
-import { generateOrderNumber } from '../lib/order';
+import { money, sizes } from '../lib/format';
+import {
+  cleanWaPhone,
+  dataUrlToPngFile,
+  downloadPngDataUrl,
+  generateOrderNumber,
+} from '../lib/order';
 import {
   calculateOrderTotals,
   cfee,
   linePrice,
   lineProductTotal,
   lineText,
-  nn,
 } from '../lib/pricing';
 import type { CartLine, CheckoutDraft, DeliveryMode, Product, Settings } from '../types';
 
@@ -69,8 +71,9 @@ function DeliveryCardView({
   onToast: (msg: string) => void;
 }) {
   const { no, snap, d, productTotal, customTotal, fee, total, text } = order;
-  const num = settings.phone;
-  const waMessage = `Hi zoid, I'd like to place this order:\n\n${text}`;
+  const num = cleanWaPhone(settings.phone);
+  const isPreOrder = snap.some((c) => Boolean(c.pre));
+  const waMessage = `Hi zoid, I'd like to place this ${isPreOrder ? 'pre-order' : 'order'}:\n\n${text}`;
   const waUrl = `https://wa.me/${num}?text=${encodeURIComponent(waMessage)}`;
   const [cardUrl, setCardUrl] = useState('');
   const [cardFile, setCardFile] = useState<File | null>(null);
@@ -84,14 +87,7 @@ function DeliveryCardView({
       .then((u) => {
         if (!active) return;
         setCardUrl(u);
-        try {
-          const b = atob(u.split(',')[1]);
-          const a = new Uint8Array(b.length);
-          for (let k = 0; k < b.length; k++) a[k] = b.charCodeAt(k);
-          setCardFile(new File([a], `zoid-delivery-card-${no}.png`, { type: 'image/png' }));
-        } catch {
-          // ignore File creation failure
-        }
+        setCardFile(dataUrlToPngFile(u, `zoid-delivery-card-${no}.png`));
       })
       .catch(() => {
         // ignore canvas error
@@ -102,36 +98,14 @@ function DeliveryCardView({
   }, [no, snap, d, fee, total, products, settings]);
 
   const downloadDataUrl = (u: string) => {
-    const filename = `zoid-delivery-card-${no}.png`;
-    // Prefer Blob URLs so mobile Safari / Chrome save PNGs reliably instead of choking on long data URLs.
-    try {
-      const b = atob(u.split(',')[1]);
-      const a = new Uint8Array(b.length);
-      for (let k = 0; k < b.length; k++) a[k] = b.charCodeAt(k);
-      const blob = new Blob([a], { type: 'image/png' });
-      const blobUrl = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = blobUrl;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 4000);
-      return;
-    } catch {
-      const link = document.createElement('a');
-      link.href = u;
-      link.download = filename;
-      document.body.appendChild(link);
-      link.click();
-      link.remove();
-    }
+    downloadPngDataUrl(u, `zoid-delivery-card-${no}.png`);
   };
 
   const ensureImg = async () => {
     if (cardUrl) return cardUrl;
     const u = await generateCardImg(no, snap, d, fee, total, products, settings);
     setCardUrl(u);
+    setCardFile(dataUrlToPngFile(u, `zoid-delivery-card-${no}.png`));
     return u;
   };
 
@@ -150,25 +124,33 @@ function DeliveryCardView({
     cardFile && typeof navWithShare.canShare === 'function' && navWithShare.canShare({ files: [cardFile] })
   );
 
-  const handleWhatsAppLinkClick = () => {
-    // Anchor href handles opening WhatsApp directly without mobile popup blocking.
-    // Open the follow-up modal so the customer can download or share the delivery card image.
+  const fallbackShare = () => {
+    window.open(waUrl, '_blank', 'noopener');
+    if (cardUrl) downloadDataUrl(cardUrl);
     setShowModal(true);
   };
 
-  const handleShareCard = () => {
-    if (!cardFile || !canShareFile) {
-      handleDownload();
+  const handleWhatsApp = () => {
+    // Share the delivery card PNG together with the order text on WhatsApp.
+    const fileToShare = cardFile || (cardUrl ? dataUrlToPngFile(cardUrl, `zoid-delivery-card-${no}.png`) : null);
+    const canShare = Boolean(
+      fileToShare &&
+        typeof navWithShare.canShare === 'function' &&
+        navWithShare.canShare({ files: [fileToShare] })
+    );
+    if (fileToShare && canShare) {
+      navigator
+        .share({
+          files: [fileToShare],
+          text: waMessage,
+        })
+        .catch((e: unknown) => {
+          const err = e as { name?: string };
+          if (!err || err.name !== 'AbortError') fallbackShare();
+        });
       return;
     }
-    navigator
-      .share({
-        files: [cardFile],
-        text: waMessage,
-      })
-      .catch(() => {
-        // user dismissed share sheet
-      });
+    fallbackShare();
   };
 
   const k = Math.min(snap.length, 4);
@@ -197,28 +179,15 @@ function DeliveryCardView({
         >
           {snap.slice(0, 4).map((c, i) => {
             const p = getP(c);
-            const [a, b] = nn(c);
-            const custom = Boolean(c.x);
-            const imgIndex = custom ? 1 : 0;
-            const imgUrl = imgSrc(p, imgIndex);
             return (
-              <Pic
+              <CartLineJerseyPreview
                 key={`${c.id}-${c.size}-${i}`}
+                line={c}
                 product={p}
-                index={imgIndex}
                 className={`!aspect-auto !h-full !rounded-[10px] border border-line !p-[6px] ${
                   k === 3 && i === 0 ? 'row-span-2' : ''
                 }`}
               >
-                {custom && (
-                  <JerseyBackPrint
-                    imageUrl={imgUrl}
-                    name={a}
-                    number={b}
-                    kit={kit(p)}
-                    isLightShirt={p.lt || !imgUrl}
-                  />
-                )}
                 <span className="absolute bottom-2 left-2 z-[2] rounded-full bg-ink px-[9px] py-[1px] text-[11px] text-white">
                   {c.size} × {c.qty}
                 </span>
@@ -227,7 +196,7 @@ function DeliveryCardView({
                     +{extra}
                   </span>
                 )}
-              </Pic>
+              </CartLineJerseyPreview>
             );
           })}
         </div>
@@ -267,6 +236,11 @@ function DeliveryCardView({
                   <div className="flex items-start justify-between gap-3">
                     <span className="min-w-0 break-words font-medium">
                       {c.qty} × {p.n}
+                      {Boolean(c.pre) && (
+                        <span className="ml-2 inline-block rounded-full bg-accent px-2 py-[1px] align-middle text-[10px] font-bold uppercase tracking-[0.04em] text-white">
+                          Pre-order
+                        </span>
+                      )}
                     </span>
                     <b className="whitespace-nowrap font-semibold text-ink">{money(prodAmt)}</b>
                   </div>
@@ -313,48 +287,33 @@ function DeliveryCardView({
 
       <hr className="my-[26px] border-0 border-t-2 border-dashed border-[#9f9a8c]" />
       <div className="mt-0 flex flex-wrap items-center justify-center gap-[10px]">
-        <a
-          href={waUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="wab no-underline"
-          onClick={handleWhatsAppLinkClick}
-        >
+        <button type="button" className="wab" onClick={handleWhatsApp}>
           <Icon name="wa" size={24} />
           <span>Continue purchase on WhatsApp</span>
           <span className="arr">
             <Icon name="r" size={18} />
           </span>
-        </a>
-        {canShareFile ? (
-          <button
-            type="button"
-            onClick={handleShareCard}
-            className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
-          >
-            <Icon name="dn" size={18} /> Send with card image
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={handleDownload}
-            className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
-          >
-            <Icon name="dn" size={18} /> Download delivery card
-          </button>
-        )}
+        </button>
+        <button
+          type="button"
+          onClick={handleDownload}
+          className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
+        >
+          <Icon name="dn" size={18} /> Download delivery card
+        </button>
       </div>
       <p className="mt-[14px] text-[13px] text-mut">
-        <b className="text-ink">Continue purchase on WhatsApp</b> opens our chat directly with{' '}
-        <b className="text-ink">+{num}</b> and your order text filled in (attach the saved card
-        inside WhatsApp).
-        {canShareFile && (
-          <>
-            {' '}
-            Or tap <b className="text-ink">Send with card image</b> on your phone to attach the PNG
-            delivery card automatically via the share sheet.
-          </>
-        )}
+        On a phone, pick WhatsApp in the share sheet and your delivery card attaches right with your
+        order text. On a computer it downloads so you can attach it in chat.{' '}
+        <a
+          href={waUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="font-semibold text-ink underline hover:text-accent"
+        >
+          Open WhatsApp directly (text only)
+        </a>
+        .
       </p>
 
       {showModal && (
@@ -404,10 +363,10 @@ function DeliveryCardView({
                 {canShareFile && (
                   <button
                     type="button"
-                    onClick={handleShareCard}
+                    onClick={handleWhatsApp}
                     className="mt-2 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-white text-[14px] font-medium text-ink"
                   >
-                    Share card image via apps
+                    Share card + order text
                   </button>
                 )}
                 <p className="px-[18px] pb-0 pt-[10px] text-center text-mut">
@@ -573,8 +532,9 @@ export function CartPage({
     const finalTotals = calculateOrderTotals(visibleCart, products, settings, finalCalc.fee);
     const no = generateOrderNumber();
 
+    const hasPreOrder = visibleCart.some((c) => Boolean(c.pre));
     const linesSummary = [
-      `zoid order ${no}`,
+      `zoid order ${no}${hasPreOrder ? ' [PRE-ORDER]' : ''}`,
       '',
       ...visibleCart.map((c) => lineText(c, products, settings)),
       '',
@@ -625,7 +585,6 @@ export function CartPage({
       address: draft.dt === 'addr' ? draft.ad : undefined,
     });
 
-    const isDistanceZone = mode === 'door' && (z === 'L' || z === 'P');
     const isCapitalZone = mode === 'door' && z === 'O';
 
     return (
@@ -713,11 +672,7 @@ export function CartPage({
           <>
             <label className="mt-3 block">
               {isCapitalZone ? 'City / town' : 'Nearest area'}{' '}
-              <span className="text-mut">
-                {isCapitalZone
-                  ? '(optional — helps us price distance from the state capital)'
-                  : '(optional, helps us price your delivery)'}
-              </span>
+              <span className="text-mut">(optional)</span>
               <input
                 name="ar"
                 list="arl"
@@ -742,30 +697,9 @@ export function CartPage({
                 ))}
               </datalist>
             </label>
-            {isDistanceZone && (
+            {mode === 'door' && (
               <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
-                {currentCalc.basis === 'distance' && currentCalc.distanceKm != null
-                  ? `Estimated delivery fee: ${money(currentCalc.fee)} (${currentCalc.distanceKm} km from nearest dispatch).`
-                  : `Standard fixed delivery fee applies: ${money(currentCalc.fee)}. Add your nearest area for a distance estimate.`}
-              </p>
-            )}
-            {isCapitalZone && (
-              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
-                {currentCalc.basis === 'capital_distance' && currentCalc.distanceKm != null
-                  ? `Estimated doorstep delivery: ${money(currentCalc.fee)} (${money(DELIVERY_CONFIG.distance.capitalBaseFee)} ${currentCalc.capitalName || 'capital'} base + ~${currentCalc.distanceKm} km distance fee${currentCalc.matchedTown ? ` to ${currentCalc.matchedTown}` : ''}).`
-                  : currentCalc.distanceKm === 0 && currentCalc.capitalName
-                    ? `State capital doorstep delivery (${currentCalc.capitalName}): ${money(currentCalc.fee)}.`
-                    : `${money(DELIVERY_CONFIG.distance.capitalBaseFee)} in ${currentCalc.capitalName || 'the state capital'}. Enter your town/area if you are outside ${currentCalc.capitalName || 'the capital'} so distance pricing is added.`}
-              </p>
-            )}
-            {mode === 'door' && currentCalc.basis === 'cu' && (
-              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
-                Covenant University delivery fee: {money(currentCalc.fee)} (fixed rate).
-              </p>
-            )}
-            {mode === 'door' && currentCalc.basis === 'ogun' && (
-              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
-                Ogun State direct delivery fee: {money(currentCalc.fee)} (fixed rate).
+                Delivery fee: <b className="text-ink">{money(currentCalc.fee)}</b>
               </p>
             )}
           </>
@@ -939,30 +873,16 @@ export function CartPage({
           </div>
           {visibleCart.map((c, i) => {
             const p = getP(c);
-            const [nm, num] = nn(c);
-            const hasCustom = Boolean(c.x);
-            const thumbIdx = hasCustom ? 1 : 0;
-            const thumbUrl = imgSrc(p, thumbIdx);
             return (
               <div
                 key={`${c.id}-${c.size}-${c.x}-${i}`}
                 className="mb-3 flex items-center gap-4 rounded-[16px] border border-line bg-white p-[14px] max-[420px]:gap-3 max-[420px]:p-3"
               >
-                <Pic
+                <CartLineJerseyPreview
+                  line={c}
                   product={p}
-                  index={thumbIdx}
                   className="!aspect-square !w-[104px] flex-none !rounded-[10px] max-[420px]:!w-[82px]"
-                >
-                  {hasCustom && (
-                    <JerseyBackPrint
-                      imageUrl={thumbUrl}
-                      name={nm}
-                      number={num}
-                      kit={kit(p)}
-                      isLightShirt={p.lt || !thumbUrl}
-                    />
-                  )}
-                </Pic>
+                />
                 <div className="grid min-w-0 flex-1 gap-1">
                   <b className="break-words text-[16px] font-semibold">{p.n}</b>
                   <span className="flex flex-wrap gap-[6px]">
@@ -1109,7 +1029,7 @@ export function CartPage({
                 className="mt-[2px] text-[13px] font-bold tracking-[0.02em] text-[#1f7a3a]"
               >
                 {zone === 'O'
-                  ? `Doorstep delivery (${money(DELIVERY_CONFIG.distance.capitalBaseFee)} from state capital + distance fee) and GUO pickup are available in ${draft.st}!`
+                  ? `Doorstep delivery and GUO pickup are available in ${draft.st}!`
                   : `Direct hand delivery is available in ${draft.st}!`}
               </p>
             )}
@@ -1134,11 +1054,7 @@ export function CartPage({
                 {renderOpt(
                   'door',
                   'Straight to your doorstep',
-                  zone === 'G'
-                    ? 'Direct delivery in Ogun State (fixed rate; CU kept separate)'
-                    : zone === 'O'
-                      ? `${money(DELIVERY_CONFIG.distance.capitalBaseFee)} in the state capital + distance fee outside the capital`
-                      : 'Direct delivery to your doorstep (priced by road distance when available)',
+                  'Direct delivery to your doorstep',
                   money(
                     calculateDeliveryFee({
                       state: draft.st,
@@ -1153,7 +1069,7 @@ export function CartPage({
                 {renderOpt(
                   'exp',
                   'Express: get it faster',
-                  'Prioritised dispatch and express courier routing (flat rate)',
+                  'Prioritised dispatch and express courier routing',
                   money(DELIVERY_CONFIG.flat.expressFee),
                   renderDeliveryBody('exp')
                 )}
@@ -1200,31 +1116,17 @@ export function CartPage({
             </div>
             {visibleCart.map((c, i) => {
               const p = getP(c);
-              const [nm, num] = nn(c);
-              const hasCustom = Boolean(c.x);
-              const thumbIdx = hasCustom ? 1 : 0;
-              const thumbUrl = imgSrc(p, thumbIdx);
               return (
                 <div
                   key={`${c.id}-${c.size}-${i}`}
                   className="flex items-center gap-3 py-[7px] font-mono text-[13px]"
                 >
                   <span className="w-[46px] flex-none">
-                    <Pic
+                    <CartLineJerseyPreview
+                      line={c}
                       product={p}
-                      index={thumbIdx}
                       className="!aspect-square !w-[46px] !rounded-[8px] !p-[2px] !text-[0px]"
-                    >
-                      {hasCustom && (
-                        <JerseyBackPrint
-                          imageUrl={thumbUrl}
-                          name={nm}
-                          number={num}
-                          kit={kit(p)}
-                          isLightShirt={p.lt || !thumbUrl}
-                        />
-                      )}
-                    </Pic>
+                    />
                   </span>
                   <span className="min-w-0 flex-1 break-words leading-[1.35]">
                     {p.n}

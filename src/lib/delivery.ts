@@ -103,7 +103,7 @@ export const kmOf = (text: string, _s?: Settings, preferredZone?: Zone): number 
 
 /**
  * Computes distance fee using the exact rule:
- * Fee = ₦1,500 for the first 3 km, plus ₦200 for each extra km, rounded to the nearest ₦100.
+ * Fee = ₦5,000 for the first 3 km, plus ₦200 for each extra km, rounded to the nearest ₦100.
  */
 export const distanceFeeFromKm = (km: number): number => {
   const { baseFee, baseKm, extraPerKm, roundTo } = DELIVERY_CONFIG.distance;
@@ -196,7 +196,7 @@ export interface DeliveryFeeResult {
  * - Covenant University (CU): fixed fee (never priced by distance, even though in Ogun State).
  * - Ogun State (non-CU): fixed fee (never priced by distance).
  * - Standard doorstep in Lagos & Port Harcourt: priced per km from the NEAREST supplier origin
- *   (₦1,500 first 3 km + ₦200/extra km, rounded to nearest ₦100).
+ *   (₦5,000 first 3 km + ₦200/extra km, rounded to nearest ₦100).
  * - Standard doorstep in all other states: ₦5,000 in the state capital, plus ₦200/extra km
  *   beyond the capital (rounded to nearest ₦100). E.g. Uyo = ₦5,000; Eket = ₦5,000 + distance fee.
  */

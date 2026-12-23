@@ -21,7 +21,7 @@ export const DELIVERY_CONFIG = {
   /** Standard doorstep distance pricing. */
   distance: {
     /** Fee covering the first `baseKm` kilometres in Lagos & PH (₦). */
-    baseFee: 1500,
+    baseFee: 5000,
     /** Base doorstep fee at the state capital for all other states (₦). */
     capitalBaseFee: 5000,
     /** Distance included in base fee before per-km charges start (km). */
@@ -44,18 +44,13 @@ export const DELIVERY_CONFIG = {
 
   /**
    * Fixed fallback fees used when road distance cannot be worked out, or for fixed zones.
-   *
-   * PLACEHOLDERS TO CONFIRM:
-   * - `ogunFixedFee`: Ogun State had no direct-delivery fee in the previous build.
-   * - `cuFixedFee`: Covenant University had no special fee in the previous build (only an input placeholder).
+   * All straight-to-doorstep base rates are ₦5,000.
    */
   fallback: {
-    lagos: 3000,
-    portHarcourt: 4500,
-    /** TODO [PLACEHOLDER]: Confirm fixed doorstep fee for Ogun State (non-CU). */
-    ogunFixedFee: 4500,
-    /** TODO [PLACEHOLDER]: Confirm Covenant University (CU) delivery fee. */
-    cuFixedFee: 4500,
+    lagos: 5000,
+    portHarcourt: 5000,
+    ogunFixedFee: 5000,
+    cuFixedFee: 5000,
   },
 
   /**

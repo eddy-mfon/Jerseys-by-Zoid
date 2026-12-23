@@ -44,6 +44,46 @@ function wrapLines(
   return lines;
 }
 
+/** Draws a dark jersey silhouette onto a canvas box for out-of-stock customized items with no photo. */
+function drawJerseySilhouetteOnCanvas(
+  ctx: CanvasRenderingContext2D,
+  bx: number,
+  by: number,
+  size: number
+): void {
+  if (typeof Path2D === 'undefined') return;
+  const pad = size * 0.08;
+  const inner = size - pad * 2;
+  const scale = Math.min(inner / 100, inner / 110);
+  const ox = bx + (size - 100 * scale) / 2;
+  const oy = by + (size - 110 * scale) / 2;
+
+  ctx.save();
+  ctx.translate(ox, oy);
+  ctx.scale(scale, scale);
+  ctx.fillStyle = '#1c211e';
+  ctx.strokeStyle = '#111111';
+  ctx.lineWidth = 1.2;
+  const body = new Path2D('M35 8 15 18 2 40l14 8 8-10v62h52V38l8 10 14-8L85 18 65 8Q50 24 35 8Z');
+  ctx.fill(body);
+  ctx.stroke(body);
+  ctx.strokeStyle = '#8a0303';
+  ctx.lineWidth = 3;
+  ctx.stroke(new Path2D('M35 8Q50 22 65 8'));
+  ctx.restore();
+}
+
+const SILHOUETTE_BOUNDS = {
+  width: 100,
+  height: 110,
+  top: 0.08,
+  bottom: 0.99,
+  torsoLeft: 0.24,
+  torsoRight: 0.76,
+  nameTopRatio: 0.21,
+  numberGapRatio: 0.045,
+};
+
 export async function generateCardImg(
   no: string,
   snap: CartLine[],
@@ -130,7 +170,7 @@ export async function generateCardImg(
     snap.map(
       (c) =>
         new Promise<{ img: HTMLImageElement | null; url: string }>((resolve) => {
-          const u = imgSrc(getP(c), c.x ? 1 : 0);
+          const u = c.customImg || imgSrc(getP(c), c.x ? 1 : 0);
           if (!u) return resolve({ img: null, url: '' });
           const i = new Image();
           i.onload = () => resolve({ img: i, url: u });
@@ -161,6 +201,11 @@ export async function generateCardImg(
     x.fillStyle = '#1c211e';
     x.fill(new Path2D(LOGOP), 'evenodd');
     x.restore();
+  }
+  const hasPreOrder = snap.some((c) => Boolean(c.pre));
+  if (hasPreOrder) {
+    rr(W - PAD - 230, 56, 108, 28, 14, '#8a0303');
+    t('PRE-ORDER', W - PAD - 176, 75, F(700, 12), '#ffffff', 'center');
   }
   t('DELIVERY CARD', W - PAD, 82, F(600, 17), '#6b6e68', 'right');
   t(`Order ${no}`, W - PAD, 114, F(700, 26), '#8a0303', 'right');
@@ -200,7 +245,7 @@ export async function generateCardImg(
 
     if (loaded.img) {
       x.save();
-      x.globalCompositeOperation = 'multiply';
+      x.globalCompositeOperation = c.customImg ? 'source-over' : 'multiply';
       x.drawImage(
         loaded.img,
         PAD + imageRect.x,
@@ -209,23 +254,35 @@ export async function generateCardImg(
         imageRect.height
       );
       x.restore();
+    } else if (cu) {
+      drawJerseySilhouetteOnCanvas(x, PAD, y, S);
     }
 
     if (cu) {
       const [nm, num] = nn(c);
+      const useSilhouette = !loaded.img;
+      const silRect = useSilhouette
+        ? {
+            x: PAD + S * 0.08 + (S * 0.84 - 100 * Math.min((S * 0.84) / 100, (S * 0.84) / 110)) / 2,
+            y: y + S * 0.08 + (S * 0.84 - 110 * Math.min((S * 0.84) / 100, (S * 0.84) / 110)) / 2,
+            width: 100 * Math.min((S * 0.84) / 100, (S * 0.84) / 110),
+            height: 110 * Math.min((S * 0.84) / 100, (S * 0.84) / 110),
+          }
+        : {
+            x: PAD + imageRect.x,
+            y: y + imageRect.y,
+            width: imageRect.width,
+            height: imageRect.height,
+          };
       drawJerseyBackPrintOnCanvas(
         x,
-        {
-          x: PAD + imageRect.x,
-          y: y + imageRect.y,
-          width: imageRect.width,
-          height: imageRect.height,
-        },
-        loaded.url || undefined,
+        silRect,
+        useSilhouette ? undefined : loaded.url || undefined,
         nm,
         num,
         kit(pp),
-        pp.lt || !loaded.url
+        useSilhouette ? false : Boolean(pp.lt),
+        useSilhouette ? SILHOUETTE_BOUNDS : undefined
       );
     }
 
@@ -239,7 +296,13 @@ export async function generateCardImg(
     x.textAlign = 'left';
     const nameLines = wrapLines(x, pp.n, W - PAD - tx - 180);
     t(nameLines[0] || pp.n, tx, y + 30, F(600, 21), '#1c211e');
-    t(`Size ${c.size} · Qty ${c.qty}`, tx, y + 58, F(400, 17), '#6b6e68');
+    t(
+      `Size ${c.size} · Qty ${c.qty}${c.pre ? ' · Pre-order' : ''}`,
+      tx,
+      y + 58,
+      F(400, 17),
+      c.pre ? '#8a0303' : '#6b6e68'
+    );
     t(`Product: ${money(pp.price)} × ${c.qty}`, tx, y + 84, F(400, 17), '#6b6e68');
 
     // Right column: explicit line amounts
@@ -370,7 +433,7 @@ export async function generateSupplierCardImg(
       (c) =>
         new Promise<{ img: HTMLImageElement | null; url: string }>((resolve) => {
           const pp = getP(c);
-          const u = pp ? imgSrc(pp, c.x ? 1 : 0) : '';
+          const u = c.customImg || (pp ? imgSrc(pp, c.x ? 1 : 0) : '');
           if (!u) return resolve({ img: null, url: '' });
           const i = new Image();
           i.onload = () => resolve({ img: i, url: u });
@@ -399,6 +462,11 @@ export async function generateSupplierCardImg(
     x.fillStyle = '#1c211e';
     x.fill(new Path2D(LOGOP), 'evenodd');
     x.restore();
+  }
+  const hasPreOrder = snap.some((c) => Boolean(c.pre));
+  if (hasPreOrder) {
+    rr(W - PAD - 328, 59, 108, 26, 13, '#8a0303');
+    t('PRE-ORDER', W - PAD - 274, 77, F(700, 12), '#ffffff', 'center');
   }
   t('SUPPLIER DISPATCH CARD', W - PAD, 82, F(600, 16), '#6b6e68', 'right');
   t(`Order ${no}`, W - PAD, 114, F(700, 26), '#8a0303', 'right');
@@ -440,7 +508,7 @@ export async function generateSupplierCardImg(
 
     if (loaded.img) {
       x.save();
-      x.globalCompositeOperation = 'multiply';
+      x.globalCompositeOperation = c.customImg ? 'source-over' : 'multiply';
       x.drawImage(
         loaded.img,
         PAD + imageRect.x,
@@ -449,23 +517,36 @@ export async function generateSupplierCardImg(
         imageRect.height
       );
       x.restore();
+    } else if (cu) {
+      drawJerseySilhouetteOnCanvas(x, PAD, y, S);
     }
 
-    if (cu && pp) {
+    if (cu) {
       const [nm, num] = nn(c);
+      const useSilhouette = !loaded.img;
+      const silRect = useSilhouette
+        ? {
+            x: PAD + S * 0.08 + (S * 0.84 - 100 * Math.min((S * 0.84) / 100, (S * 0.84) / 110)) / 2,
+            y: y + S * 0.08 + (S * 0.84 - 110 * Math.min((S * 0.84) / 100, (S * 0.84) / 110)) / 2,
+            width: 100 * Math.min((S * 0.84) / 100, (S * 0.84) / 110),
+            height: 110 * Math.min((S * 0.84) / 100, (S * 0.84) / 110),
+          }
+        : {
+            x: PAD + imageRect.x,
+            y: y + imageRect.y,
+            width: imageRect.width,
+            height: imageRect.height,
+          };
+      const printKit = pp ? kit(pp) : { c: '#ffffff', f: 'Oswald', l: 'club style' };
       drawJerseyBackPrintOnCanvas(
         x,
-        {
-          x: PAD + imageRect.x,
-          y: y + imageRect.y,
-          width: imageRect.width,
-          height: imageRect.height,
-        },
-        loaded.url || undefined,
+        silRect,
+        useSilhouette ? undefined : loaded.url || undefined,
         nm,
         num,
-        kit(pp),
-        pp.lt || !loaded.url
+        printKit,
+        useSilhouette ? false : Boolean(pp?.lt),
+        useSilhouette ? SILHOUETTE_BOUNDS : undefined
       );
     }
 
@@ -477,7 +558,13 @@ export async function generateSupplierCardImg(
       t(nameLines[1], tx, y + 66, F(700, 23), '#1c211e');
     }
     const metaY = y + (nameLines[1] ? 102 : 72);
-    t(`Size ${c.size}  ·  Qty ${c.qty}`, tx, metaY, F(600, 19), '#6b6e68');
+    t(
+      `Size ${c.size}  ·  Qty ${c.qty}${c.pre ? '  ·  PRE-ORDER' : ''}`,
+      tx,
+      metaY,
+      F(600, 19),
+      c.pre ? '#8a0303' : '#6b6e68'
+    );
 
     if (cu) {
       const [nm, num] = nn(c);

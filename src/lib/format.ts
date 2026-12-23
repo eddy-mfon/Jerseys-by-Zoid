@@ -34,9 +34,8 @@ export const ok = (p: Product): boolean => p.pub && !isPre(p);
  * Returns `''` when no jersey-only image exists so callers show a neutral placeholder.
  */
 export const imgSrc = (p: Product, i: number): string => {
-  if (isPre(p)) return '';
-  if (i === 0) return p.img[0] || (p.stock ? PH[0] : '');
-  if (i === 1) return p.img[1] || (p.stock ? PH[1] : '');
+  if (i === 0) return p.img[0] || (!isPre(p) && p.stock ? PH[0] : '');
+  if (i === 1) return p.img[1] || (!isPre(p) && p.stock ? PH[1] : '');
   return '';
 };
 

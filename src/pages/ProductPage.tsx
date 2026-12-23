@@ -23,6 +23,7 @@ interface ProductPageProps {
     nm: string;
     no: string;
     pre: boolean;
+    customImg?: string;
   }) => void;
   onToast: (message: string, linkText?: string, linkHref?: string) => void;
 }
@@ -41,6 +42,11 @@ export function ProductPage({
 
   // Slideshow order: front (0), then back (1). Human model photos removed.
   const slides = useMemo(() => [0, 1] as const, []);
+  const backImgUrl = useMemo(() => imgSrc(product, 1), [product]);
+  const hasRealPhotos = useMemo(
+    () => Boolean(imgSrc(product, 0) || backImgUrl),
+    [product, backImgUrl]
+  );
 
   const availSizes = useMemo(() => sizes(product, ''), [product]);
   const more = useMemo(
@@ -48,7 +54,6 @@ export function ProductPage({
     [products, product.id]
   );
   const kt = useMemo(() => kit(product), [product]);
-  const backImgUrl = useMemo(() => imgSrc(product, 1), [product]);
 
   const [size, setSize] = useState('');
   const [sizeErr, setSizeErr] = useState(false);
@@ -56,6 +61,7 @@ export function ProductPage({
   const [customOn, setCustomOn] = useState(false);
   const [nm, setNm] = useState('');
   const [no, setNo] = useState('');
+  const [customImg, setCustomImg] = useState('');
   const [cur, setCur] = useState(0);
   const [addedDone, setAddedDone] = useState(false);
   const [floatText, setFloatText] = useState('');
@@ -78,6 +84,7 @@ export function ProductPage({
     setCustomOn(false);
     setNm('');
     setNo('');
+    setCustomImg('');
     setCur(0);
     setAddedDone(false);
     setFloatText('');
@@ -92,9 +99,34 @@ export function ProductPage({
     }
   }, []);
 
+  const handleUploadCustomImg = (file: File | undefined) => {
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      onToast('Please pick an image file.');
+      return;
+    }
+    const im = new Image();
+    const u = URL.createObjectURL(file);
+    im.onload = () => {
+      const c = document.createElement('canvas');
+      const k = Math.min(1, 700 / im.width);
+      c.width = Math.max(1, Math.round(im.width * k));
+      c.height = Math.max(1, Math.round(im.height * k));
+      c.getContext('2d')?.drawImage(im, 0, 0, c.width, c.height);
+      setCustomImg(c.toDataURL('image/jpeg', 0.78));
+      URL.revokeObjectURL(u);
+      onToast('Reference jersey picture added.');
+    };
+    im.onerror = () => {
+      URL.revokeObjectURL(u);
+      onToast('Could not read that image. Try another photo.');
+    };
+    im.src = u;
+  };
+
   const go = useCallback(
     (k: number) => {
-      if (pre || !slides.length) return;
+      if (!hasRealPhotos || !slides.length) return;
       const next = (k + slides.length) % slides.length;
       setCur(next);
       const tr = trackRef.current;
@@ -102,12 +134,12 @@ export function ProductPage({
       const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
       tr.scrollTo({ left: tr.clientWidth * next, behavior: reduced ? 'auto' : 'smooth' });
     },
-    [pre, slides.length]
+    [hasRealPhotos, slides.length]
   );
 
   const play = useCallback(() => {
     stop();
-    if (pre || slides.length < 2) return;
+    if (!hasRealPhotos || slides.length < 2) return;
     timerRef.current = window.setInterval(() => {
       setCur((prev) => {
         const next = (prev + 1) % slides.length;
@@ -119,7 +151,7 @@ export function ProductPage({
         return next;
       });
     }, 3000);
-  }, [pre, slides.length, stop]);
+  }, [hasRealPhotos, slides.length, stop]);
 
   useEffect(() => {
     play();
@@ -135,7 +167,7 @@ export function ProductPage({
   const customFee = feeFor(activeName, activeNo, settings);
 
   const updateFloat = useCallback(() => {
-    if (holdRef.current || pre) {
+    if (holdRef.current) {
       setFloatText('');
       return;
     }
@@ -148,7 +180,7 @@ export function ProductPage({
     const r = el.getBoundingClientRect();
     const seen = r.bottom > 90 && r.top < window.innerHeight - 110;
     setFloatText(seen ? '' : text);
-  }, [activeName, activeNo, pre]);
+  }, [activeName, activeNo]);
 
   useEffect(() => {
     updateFloat();
@@ -192,7 +224,15 @@ export function ProductPage({
       nmRef.current?.focus();
       return;
     }
-    onAddToCart({ product, size, qty, nm: activeName, no: activeNo, pre });
+    onAddToCart({
+      product,
+      size,
+      qty,
+      nm: activeName,
+      no: activeNo,
+      pre,
+      customImg: pre && !hasRealPhotos && customImg ? customImg : undefined,
+    });
     flyToCart(btn);
     setAddedDone(true);
     if (doneTimerRef.current != null) window.clearTimeout(doneTimerRef.current);
@@ -210,17 +250,129 @@ export function ProductPage({
       </a>
 
       <div className="mb-14 grid grid-cols-[1.1fr_1fr] items-center gap-[clamp(24px,6vw,72px)] max-[760px]:grid-cols-1">
-        {pre ? (
-          <div className="oosbig">
-            <span className="text-[clamp(22px,4vw,34px)] font-semibold uppercase tracking-[0.04em] text-ink">
-              Out of stock
-            </span>
-            <i className="justify-self-center whitespace-nowrap rounded-full bg-accent px-4 py-[6px] text-[13px] font-bold uppercase not-italic tracking-[0.05em] text-white">
-              Pre-order available
-            </i>
+        {!hasRealPhotos && pre ? (
+          <div className="space-y-3">
+            <div
+              ref={backPicRef}
+              className={`relative grid aspect-[1/1.05] w-full place-items-center overflow-hidden rounded-[12px] border border-line ${
+                customImg || customOn ? 'bg-card' : 'oosbig !aspect-[1/1.05]'
+              }`}
+            >
+              {customImg ? (
+                <>
+                  <img
+                    src={customImg}
+                    alt={`Uploaded ${product.n}`}
+                    className="absolute inset-0 h-full w-full object-contain"
+                  />
+                  {customOn && (activeName || activeNo) && (
+                    <JerseyBackPrint
+                      id="pr"
+                      imageUrl={customImg}
+                      name={activeName}
+                      number={activeNo}
+                      kit={kt}
+                      isLightShirt={Boolean(product.lt)}
+                    />
+                  )}
+                  <span className="absolute left-3 top-3 z-[2] rounded-full bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-[0.05em] text-white shadow-sm">
+                    Your photo · Pre-order
+                  </span>
+                </>
+              ) : customOn ? (
+                <>
+                  <svg
+                    viewBox="0 0 100 110"
+                    className="h-[82%] w-[82%] drop-shadow-[0_10px_18px_rgba(28,33,30,0.12)]"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M35 8 15 18 2 40l14 8 8-10v62h52V38l8 10 14-8L85 18 65 8Q50 24 35 8Z"
+                      fill="#1c211e"
+                      stroke="#111"
+                      strokeWidth="1.2"
+                    />
+                    <path d="M35 8Q50 22 65 8" fill="none" stroke="#8a0303" strokeWidth="3" />
+                  </svg>
+                  <JerseyBackPrint
+                    id="pr"
+                    name={activeName}
+                    number={activeNo}
+                    kit={kt}
+                    isLightShirt={false}
+                    bounds={{
+                      width: 100,
+                      height: 110,
+                      top: 0.08,
+                      bottom: 0.99,
+                      torsoLeft: 0.24,
+                      torsoRight: 0.76,
+                      nameTopRatio: 0.21,
+                      numberGapRatio: 0.045,
+                    }}
+                  />
+                  <span className="absolute left-3 top-3 z-[2] rounded-full bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-[0.05em] text-white shadow-sm">
+                    {activeName || activeNo
+                      ? 'Pre-order · Live print preview'
+                      : 'Pre-order · Type name or number'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <span className="text-[clamp(22px,4vw,34px)] font-semibold uppercase tracking-[0.04em] text-ink">
+                    Out of stock
+                  </span>
+                  <i className="justify-self-center whitespace-nowrap rounded-full bg-accent px-4 py-[6px] text-[13px] font-bold uppercase not-italic tracking-[0.05em] text-white">
+                    Pre-order available
+                  </i>
+                </>
+              )}
+            </div>
+
+            {/* Reference photo upload for pre-order jerseys without photos on the site */}
+            <div className="rounded-[14px] border border-dashed border-ink/30 bg-white p-3.5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1">
+                  <b className="block text-[13.5px] font-semibold text-ink">
+                    Upload the jersey picture you want
+                  </b>
+                  <span className="text-[12px] text-mut">
+                    Optional — your uploaded photo appears on the delivery card &amp; supplier card.
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label className="m-0 inline-flex min-h-[38px] cursor-pointer items-center justify-center rounded-full bg-ink px-4 py-1.5 text-[12.5px] font-semibold text-white transition-transform hover:-translate-y-0.5 hover:bg-accent active:scale-95">
+                    {customImg ? 'Change photo' : 'Upload photo'}
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="sr-only"
+                      onChange={(e) => {
+                        handleUploadCustomImg(e.target.files?.[0]);
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
+                  {customImg && (
+                    <button
+                      type="button"
+                      onClick={() => setCustomImg('')}
+                      className="min-h-[38px] rounded-full px-3 py-1 text-[12.5px] font-medium text-mut hover:text-accent"
+                    >
+                      Remove
+                    </button>
+                  )}
+                </div>
+              </div>
+            </div>
           </div>
         ) : (
           <div className="relative min-w-0" id="ss">
+            {pre && (
+              <span className="absolute left-3 top-3 z-[4] rounded-full bg-accent px-3 py-1 text-[11px] font-bold uppercase tracking-[0.05em] text-white shadow-[0_3px_10px_rgba(138,3,3,0.4)]">
+                Out of stock · Pre-order
+              </span>
+            )}
             <div
               ref={trackRef}
               id="sst"

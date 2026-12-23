@@ -8,6 +8,35 @@ import {
 } from '../lib/jerseyPrint';
 import type { Kit } from '../types';
 
+export const SILHOUETTE_BOUNDS: ShirtBounds = {
+  width: 100,
+  height: 110,
+  top: 0.08,
+  bottom: 0.99,
+  torsoLeft: 0.24,
+  torsoRight: 0.76,
+  nameTopRatio: 0.21,
+  numberGapRatio: 0.045,
+};
+
+export function JerseySilhouetteSvg({ className = '' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 100 110"
+      className={`h-[84%] w-[84%] drop-shadow-[0_6px_12px_rgba(28,33,30,0.12)] ${className}`}
+      aria-hidden="true"
+    >
+      <path
+        d="M35 8 15 18 2 40l14 8 8-10v62h52V38l8 10 14-8L85 18 65 8Q50 24 35 8Z"
+        fill="#1c211e"
+        stroke="#111"
+        strokeWidth="1.2"
+      />
+      <path d="M35 8Q50 22 65 8" fill="none" stroke="#8a0303" strokeWidth="3" />
+    </svg>
+  );
+}
+
 interface JerseyBackPrintProps {
   imageUrl?: string;
   name: string;

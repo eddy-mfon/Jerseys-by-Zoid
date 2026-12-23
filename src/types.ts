@@ -51,6 +51,8 @@ export interface Order {
   destination?: string;
   mode?: string;
   createdAt?: number;
+  sentToLagosAt?: number;
+  sentToPhAt?: number;
 }
 
 export interface StockUpdate {
@@ -67,6 +69,8 @@ export interface StockUpdate {
 
 export interface Settings {
   phone: string;
+  lagosSupplierPhone?: string;
+  phSupplierPhone?: string;
   bank: string;
   Lagos?: number;
   'Port Harcourt'?: number;
@@ -103,6 +107,7 @@ export interface CartLine {
   no?: string;
   x: string;
   pre?: number;
+  customImg?: string;
 }
 
 export interface CheckoutDraft {
