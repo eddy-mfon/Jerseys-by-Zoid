@@ -1,23 +1,74 @@
-export type Season = 'New season' | 'Old season' | '';
-export type Category = 'Jerseys' | 'Football Boots' | 'Zoid Specials';
+export type Season = 'New season' | 'Old season' | 'Retro' | '';
+export type Category = 'Jerseys' | 'Football kits' | 'Birthday packages' | 'Football Boots' | 'Zoid Specials';
 export type Zone = 'L' | 'G' | 'P' | 'O';
 export type DeliveryMode = 'door' | 'exp' | 'pick' | 'enq';
 export type DeliveryTarget = 'uni' | 'addr' | '';
 export type OrderStatus = 'New' | 'Paid' | 'Processing' | 'Delivered';
 export type UpdateStatus = 'Pending' | 'Approved' | 'Rejected';
 export type Role = '' | 'admin' | 'supplier';
-export type AdminTab = 'Orders' | 'Updates' | 'Products' | 'Stock' | 'Settings';
+export type AdminTab = 'Storefront' | 'Orders' | 'Updates' | 'Products' | 'Stock' | 'Settings';
 export type SupplierTab = 'Your jerseys' | 'Orders' | 'Add new jersey' | 'History';
-export type SizeCode = 'S' | 'M' | 'L' | 'XL' | 'XXL';
+export type SizeCode = 'XS' | 'S' | 'M' | 'L' | 'XL' | '2XL' | '3XL';
+export type SectionLayout = 'grid' | 'horizontal';
+export type SlideKind = 'card' | 'image';
+export type SlideLinkType = '' | 'product' | 'section' | 'search';
+export type SlideTheme = 's1' | 's2' | 's3' | 's4' | 's5';
+export type SlideArt = 'newest' | 'custom' | 'homeaway' | 'delivery' | 'none';
+
+export interface StorefrontSection {
+  id: string;
+  title: string;
+  subtitle?: string;
+  layout: SectionLayout;
+  visible: boolean;
+  productIds: number[];
+  /** Optional per-product offer price applying ONLY inside this section while it is active. */
+  sectionPrices?: Record<number, number>;
+  /** Optional ISO date YYYY-MM-DD (inclusive). */
+  startDate?: string;
+  /** Optional ISO date YYYY-MM-DD (inclusive). */
+  endDate?: string;
+  /** When true, also appends published in-stock jerseys not already shown in other sections. */
+  isDefaultAllOther?: boolean;
+}
+
+export interface CarouselSlide {
+  id: string;
+  kind: SlideKind;
+  visible: boolean;
+  theme?: SlideTheme;
+  eyebrow?: string;
+  heading?: string;
+  body?: string;
+  buttonText?: string;
+  art?: SlideArt;
+  /** Recommended size: 1920 x 720 px PNG for desktop & tablet. */
+  desktopImg?: string;
+  /** Optional size: 1080 x 1350 px PNG for phones. */
+  mobileImg?: string;
+  alt?: string;
+  linkType?: SlideLinkType;
+  linkTarget?: string;
+}
+
+export interface StorefrontConfig {
+  slides: CarouselSlide[];
+  sections: StorefrontSection[];
+  updatedAt?: number;
+}
 
 export interface Product {
   id: number;
   n: string;
+  club?: string;
   cat: Category | string;
   season: Season | string;
   price: number;
   pub: boolean;
   feat: boolean;
+  retro?: boolean;
+  allowCustom?: boolean;
+  sections?: string[];
   img: string[];
   stock: boolean;
   league: string;
@@ -97,10 +148,14 @@ export interface Database {
   o: Order[];
   s: Settings;
   u: StockUpdate[];
+  storefrontDraft?: StorefrontConfig;
+  storefrontLive?: StorefrontConfig;
+  clubs?: KnownClub[];
 }
 
 export interface CartLine {
   id: number;
+  name?: string;
   size: string;
   qty: number;
   nm?: string;
@@ -108,6 +163,13 @@ export interface CartLine {
   x: string;
   pre?: number;
   customImg?: string;
+  /** Public hosted URL returned by the backend once uploaded (used in WhatsApp links). */
+  customImgUrl?: string;
+  /** Originating section ID when added from a scheduled/priced section offer. */
+  sectionId?: string;
+  sectionTitle?: string;
+  /** Resolved unit price snapshot at add time (re-checked against active section state). */
+  unitPrice?: number;
 }
 
 export interface CheckoutDraft {

@@ -8,6 +8,7 @@ import {
 } from '../components/SupplierDeliveryCardModal';
 import { LEAGUES, SZ } from '../data/catalog';
 import { ago, fmtQ, isPre } from '../lib/format';
+import { resolveOrderDisplayItems } from '../lib/order';
 import { core, norm, score } from '../lib/search';
 import type { Database, Order, Product, SupplierTab } from '../types';
 
@@ -113,7 +114,7 @@ function SupplierCatalogCard({
           {product.league || 'Jersey'}
         </em>
 
-        <div className="mt-auto grid grid-cols-5 gap-1">
+        <div className="mt-auto grid grid-cols-4 gap-1 sm:grid-cols-7">
           {SZ.map((z) => (
             <label
               key={z}
@@ -349,16 +350,15 @@ export function SupplierPage({
             </p>
           </div>
           {db.o.length ? (
-            <div className="grid grid-cols-[repeat(auto-fill,minmax(220px,1fr))] gap-x-[18px] gap-y-6 max-[480px]:grid-cols-2">
+            <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 md:grid-cols-4 sm:gap-x-[18px] sm:gap-y-6">
               {db.o.map((order, idx) => {
-                const items = order.items || [];
-                const firstProd = items[0]
-                  ? db.p.find((p) => p.id === items[0].id)
-                  : undefined;
-                const title = firstProd
-                  ? items.length > 1
-                    ? `${firstProd.n} +${items.length - 1} more`
-                    : firstProd.n
+                const resolved = resolveOrderDisplayItems(order, db.p);
+                const items = resolved.map((r) => r.line);
+                const firstLabel = resolved[0]?.label;
+                const title = firstLabel
+                  ? resolved.length > 1
+                    ? `${firstLabel} +${resolved.length - 1} more`
+                    : firstLabel
                   : order.no || 'Order';
                 const customCount = items.filter((c) => Boolean(c.x)).length;
                 return (
@@ -366,10 +366,10 @@ export function SupplierPage({
                     key={order.no || idx}
                     type="button"
                     onClick={() => setSelectedOrder(order)}
-                    className="group flex flex-col rounded-[14px] border border-line bg-white p-2.5 text-left transition-all duration-200 hover:-translate-y-1 hover:border-ink hover:shadow-[0_12px_24px_rgba(28,33,30,0.1)]"
+                    className="group flex h-full min-w-0 flex-col rounded-[14px] border border-line bg-white p-2 text-left transition-all duration-200 hover:-translate-y-1 hover:border-ink hover:shadow-[0_12px_24px_rgba(28,33,30,0.1)] sm:p-2.5"
                   >
                     <div className="relative w-full">
-                      <OrderJerseyCollage items={items} products={db.p} />
+                      <OrderJerseyCollage items={items} products={db.p} eager />
                       <span className="absolute left-2 top-2 z-[2] rounded-full bg-ink px-2.5 py-[3px] text-[10px] font-bold uppercase tracking-[0.04em] text-white">
                         {order.status}
                       </span>
@@ -434,7 +434,7 @@ export function SupplierPage({
             </select>
           </label>
           <label>Stock for each size</label>
-          <div className="mb-2 mt-2 grid grid-cols-5 gap-2">
+          <div className="mb-2 mt-2 grid grid-cols-4 gap-2 sm:grid-cols-7">
             {SZ.map((z) => (
               <label
                 key={z}

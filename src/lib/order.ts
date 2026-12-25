@@ -1,5 +1,5 @@
 import { nn } from './pricing';
-import type { Order, Product } from '../types';
+import type { CartLine, Order, Product } from '../types';
 
 /**
  * Single order number generator.
@@ -29,9 +29,20 @@ export function generateOrderNumber(now: Date = new Date()): string {
   return `Z-${yy}${mm}${dd}-${suffix}`;
 }
 
-/** Strips formatting from a phone number so it works with `https://wa.me/<digits>`. */
+/** Strips formatting from a phone number and ensures international format for `https://wa.me/<digits>`. */
 export function cleanWaPhone(raw?: string): string {
-  return String(raw || '').replace(/\D/g, '');
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (digits.length === 11 && digits.startsWith('0')) {
+    return '234' + digits.slice(1);
+  }
+  return digits;
+}
+
+/** Builds a direct WhatsApp deep link (`https://wa.me/...`) that opens WhatsApp or WhatsApp Web without navigator.share. */
+export function buildWhatsAppUrl(phone: string | undefined, message: string): string {
+  const digits = cleanWaPhone(phone);
+  const encoded = encodeURIComponent(message);
+  return digits ? `https://wa.me/${digits}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
 /** Converts a PNG data URL into a `File` for Web Share API attachments. */
@@ -99,7 +110,12 @@ export function buildSupplierWhatsAppText(order: Order, products: Product[]): st
       const printLabel = [nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join(' ');
       const preTag = c.pre ? ' [PRE-ORDER]' : '';
       const printPart = c.x ? ` · Print: ${printLabel || c.x}` : '';
-      lines.push(`• ${p ? p.n : `Jersey #${c.id}`}${preTag} — Size ${c.size}, Qty ${c.qty}${printPart}`);
+      const imgPart = c.customImgUrl
+        ? `\n  Reference image: ${c.customImgUrl}`
+        : c.customImg
+          ? '\n  Reference image: attached with order (admin view)'
+          : '';
+      lines.push(`• ${p ? p.n : `Jersey #${c.id}`}${preTag} — Size ${c.size}, Qty ${c.qty}${printPart}${imgPart}`);
     }
   } else {
     lines.push('• See attached supplier dispatch card for jersey details.');
@@ -107,4 +123,100 @@ export function buildSupplierWhatsAppText(order: Order, products: Product[]): st
 
   lines.push('', 'Please confirm availability and prepare for dispatch to the location above.');
   return lines.join('\n');
+}
+
+export interface ResolvedOrderItem {
+  line: CartLine;
+  product?: Product;
+  label: string;
+}
+
+/**
+ * Normalizes a jersey name for loose fallback matching between order text/snapshots and catalog products.
+ */
+function looseName(raw?: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/\[[^\]]*\]/g, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim();
+}
+
+function findProductForLine(
+  products: Product[],
+  id: number | undefined,
+  nameHint?: string
+): Product | undefined {
+  if (id != null && id > 0) {
+    const byId = products.find((p) => p.id === id);
+    if (byId) return byId;
+  }
+  const target = looseName(nameHint);
+  if (!target) return undefined;
+  return (
+    products.find((p) => looseName(p.n) === target) ||
+    products.find((p) => looseName(p.n).includes(target) || target.includes(looseName(p.n)))
+  );
+}
+
+/**
+ * Parses jersey line items out of the saved WhatsApp `order.text` as a fallback
+ * for older orders created before `order.items` was persisted.
+ */
+function parseLinesFromOrderText(text: string | undefined, products: Product[]): CartLine[] {
+  if (!text) return [];
+  const parsed: CartLine[] = [];
+  const rows = text.split(/\r?\n/);
+  const lineRe = /^(\d+)\s*[×x]\s*(.+?),\s*size\s+([A-Za-z0-9]+)(?:\s*\([^)]*\))?(?:,\s*custom:\s*([^(\n]+))?/i;
+
+  for (const row of rows) {
+    const m = lineRe.exec(row.trim());
+    if (!m) continue;
+    const qty = Math.max(1, Number(m[1]) || 1);
+    const rawName = m[2].replace(/\s*\[[^\]]*\]/g, '').trim();
+    const size = m[3].trim().toUpperCase();
+    const customX = (m[4] || '').trim();
+    const isPre = /\[PRE-ORDER\]/i.test(m[2]);
+    const matched = findProductForLine(products, undefined, rawName);
+    parsed.push({
+      id: matched ? matched.id : 0,
+      name: rawName,
+      size,
+      qty,
+      x: customX,
+      ...(isPre ? { pre: 1 } : {}),
+    });
+  }
+  return parsed;
+}
+
+/**
+ * Resolves the jerseys bought in an order for cards and modals.
+ * Uses `order.items` first (matching by ID or name), and falls back to parsing `order.text`
+ * so older or modified-catalog orders still show the jersey bought.
+ */
+export function resolveOrderDisplayItems(
+  order: Order,
+  products: Product[]
+): ResolvedOrderItem[] {
+  const sourceLines =
+    order.items && order.items.length
+      ? order.items
+      : parseLinesFromOrderText(order.text, products);
+
+  const parsedFallback =
+    order.items && order.items.length && order.text
+      ? parseLinesFromOrderText(order.text, products)
+      : [];
+
+  return sourceLines.map((line, idx) => {
+    const hint = line.name || parsedFallback[idx]?.name;
+    const product = findProductForLine(products, line.id, hint);
+    const label = product?.n || line.name || hint || (line.id ? `Jersey #${line.id}` : 'Jersey');
+    return {
+      line: { ...line, name: line.name || label },
+      product,
+      label,
+    };
+  });
 }

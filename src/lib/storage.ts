@@ -1,9 +1,10 @@
 import { AIMGS, IMGS } from '../data/assets';
-import { CLUBS, LIGHT, SV, SZ } from '../data/catalog';
+import { CLUBS, KNOWN, LIGHT, SV, SZ } from '../data/catalog';
 import { DELIVERY_CONFIG } from '../data/deliveryConfig';
-import { makeProduct } from './format';
+import { list, makeProduct, normalizeSize } from './format';
 import { core } from './search';
-import type { CartLine, Database, Product, StockUpdate } from '../types';
+import { buildDefaultStorefront, cloneStorefront } from './storefront';
+import type { CartLine, Database, KnownClub, Product, StockUpdate } from '../types';
 
 export const DB_KEY = 'zoid3';
 export const CART_KEY = 'zoidc';
@@ -108,10 +109,26 @@ export function initDb(): Database {
     db.s.v5 = 1;
   }
 
-  // Strip legacy human model photo slot (index 0 of 3-item array) on any custom stored products
+  // Normalize legacy XXL -> 2XL across stored products and strip legacy model slot on old records
   db.p.forEach((p) => {
     if (Array.isArray(p.img) && p.img.length === 3 && (p.sv || 0) < SV) {
-      p.img = [p.img[1] || '', p.img[2] || ''];
+      p.img = [p.img[1] || '', p.img[2] || ''].filter(Boolean);
+    }
+    if (p.ls && /\bXXL\b/i.test(p.ls)) {
+      p.ls = list(p.ls).join(',');
+    }
+    if (p.ps && /\bXXL\b/i.test(p.ps)) {
+      p.ps = list(p.ps).join(',');
+    }
+    if (p.sq) {
+      const nextSq: Record<string, number> = {};
+      for (const [k, v] of Object.entries(p.sq)) {
+        nextSq[normalizeSize(k)] = v;
+      }
+      p.sq = nextSq;
+    }
+    if (p.allowCustom === undefined) {
+      p.allowCustom = true;
     }
   });
 
@@ -138,6 +155,22 @@ export function initDb(): Database {
     const q = db.p.find((p) => p.n === n)!;
     adopt(q, n, im);
     if (lt) q.lt = true;
+  }
+
+  // Merge editable club list (preserve admin additions while ensuring all default top-5 clubs exist)
+  const storedClubs: KnownClub[] = Array.isArray(db.clubs) ? db.clubs : [];
+  if (!storedClubs.length) {
+    db.clubs = KNOWN.map(([club, league]) => [club, league]);
+  } else {
+    db.clubs = storedClubs;
+  }
+
+  // Initialize storefront draft & live config with the 5 default sections and default carousel slides
+  if (!db.storefrontLive || !Array.isArray(db.storefrontLive.sections)) {
+    db.storefrontLive = buildDefaultStorefront(db.p);
+  }
+  if (!db.storefrontDraft || !Array.isArray(db.storefrontDraft.sections)) {
+    db.storefrontDraft = cloneStorefront(db.storefrontLive);
   }
 
   return db;

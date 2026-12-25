@@ -1,24 +1,43 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { HIMG } from '../data/assets';
+import { navigateHash } from '../hooks/useHashRoute';
 import { money, ok } from '../lib/format';
+import { buildDefaultSlides } from '../lib/storefront';
+import type { CarouselSlide, Product, Settings } from '../types';
 import { Icon } from './Icons';
 import { JerseyBackPrint } from './JerseyBackPrint';
 import { Pic } from './Pic';
-import type { Product, Settings } from '../types';
 
 interface HeroCarouselProps {
+  slides?: CarouselSlide[];
   products: Product[];
   settings: Settings;
   onQuickSearch: (term: string) => void;
+  onJumpSection?: (sectionId: string) => void;
 }
 
-const SLIDE_COUNT = 4;
-
-export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarouselProps) {
+export function HeroCarousel({
+  slides: propSlides,
+  products,
+  settings,
+  onQuickSearch,
+  onJumpSection,
+}: HeroCarouselProps) {
   const trackRef = useRef<HTMLDivElement>(null);
   const timerRef = useRef<number | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
   const [cur, setCur] = useState(0);
+
+  const visibleSlides = useMemo(() => {
+    const base = propSlides && propSlides.length ? propSlides : buildDefaultSlides();
+    return base.filter((s) => s.visible && (s.kind === 'card' || Boolean(s.desktopImg || s.mobileImg)));
+  }, [propSlides]);
+
+  const count = visibleSlides.length;
+
+  useEffect(() => {
+    if (cur >= count && count > 0) setCur(0);
+  }, [cur, count]);
 
   const newest = useMemo(() => {
     const findHome = (re: RegExp) =>
@@ -33,32 +52,37 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
     }
   }, []);
 
-  const go = useCallback((k: number) => {
-    const next = (k + SLIDE_COUNT) % SLIDE_COUNT;
-    setCur(next);
-    const tr = trackRef.current;
-    if (!tr) return;
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    tr.scrollTo({
-      left: tr.clientWidth * next,
-      behavior: reduced ? 'auto' : 'smooth',
-    });
-  }, []);
+  const go = useCallback(
+    (k: number) => {
+      if (count <= 0) return;
+      const next = (k + count) % count;
+      setCur(next);
+      const tr = trackRef.current;
+      if (!tr) return;
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      tr.scrollTo({
+        left: tr.clientWidth * next,
+        behavior: reduced ? 'auto' : 'smooth',
+      });
+    },
+    [count]
+  );
 
   const play = useCallback(() => {
     stop();
+    if (count < 2) return;
     if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     timerRef.current = window.setInterval(() => {
       setCur((prev) => {
-        const next = (prev + 1) % SLIDE_COUNT;
+        const next = (prev + 1) % count;
         const tr = trackRef.current;
         if (tr) {
           tr.scrollTo({ left: tr.clientWidth * next, behavior: 'smooth' });
         }
         return next;
       });
-    }, 5000);
-  }, [stop]);
+    }, 5500);
+  }, [count, stop]);
 
   useEffect(() => {
     play();
@@ -74,8 +98,25 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
       const tr = trackRef.current;
       if (!tr || !tr.clientWidth) return;
       const k = Math.round(tr.scrollLeft / tr.clientWidth);
-      setCur(k);
+      setCur(Math.min(Math.max(0, k), Math.max(0, count - 1)));
     }, 90);
+  };
+
+  if (!count) return null;
+
+  const activateSlideLink = (slide: CarouselSlide) => {
+    if (!slide.linkType || !slide.linkTarget) return;
+    if (slide.linkType === 'product') {
+      navigateHash(`p${slide.linkTarget}`);
+    } else if (slide.linkType === 'section') {
+      if (onJumpSection) {
+        onJumpSection(slide.linkTarget);
+      } else {
+        document.getElementById(slide.linkTarget)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    } else if (slide.linkType === 'search') {
+      onQuickSearch(slide.linkTarget);
+    }
   };
 
   const Eyebrow = ({ text, center = false }: { text: string; center?: boolean }) => (
@@ -89,13 +130,13 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
   );
 
   const slideBase =
-    'relative flex min-h-[290px] min-w-0 flex-[0_0_100%] snap-center items-center justify-between gap-5 overflow-hidden px-[72px] pb-[66px] pt-[28px] max-[700px]:min-h-[310px] max-[700px]:flex-col max-[700px]:items-start max-[700px]:justify-center max-[700px]:px-[22px] max-[700px]:pb-[66px] max-[700px]:pt-6';
+    'relative flex min-h-[290px] min-w-0 flex-[0_0_100%] snap-center items-center justify-between gap-5 overflow-hidden px-[72px] pb-[66px] pt-[28px] max-[700px]:min-h-[300px] max-[700px]:flex-col max-[700px]:items-start max-[700px]:justify-center max-[700px]:px-[22px] max-[700px]:pb-[66px] max-[700px]:pt-6';
 
   return (
     <section
-      className="relative mb-[22px] overflow-hidden rounded-[16px] bg-ink text-white"
+      className="relative mb-[26px] overflow-hidden rounded-[16px] bg-ink text-white"
       aria-roledescription="carousel"
-      aria-label="zoid news"
+      aria-label="Storefront highlights"
     >
       <div
         ref={trackRef}
@@ -108,159 +149,204 @@ export function HeroCarousel({ products, settings, onQuickSearch }: HeroCarousel
         onTouchEnd={play}
         className="no-scrollbar flex snap-x snap-mandatory overflow-x-auto overscroll-x-contain"
       >
-        {/* Slide 1: Just landed */}
-        <div className={`zhs-s1 ${slideBase}`}>
-          <div className="relative z-[1] min-w-0 max-w-[520px]">
-            <Eyebrow text="Just landed" />
-            <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
-              PSG, Brighton and Bodø/Glimt are in
-            </h2>
-            <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
-              Fresh home kits just dropped. Tap a jersey to pick your size.
-            </p>
-            <button
-              type="button"
-              onClick={() => onQuickSearch('Paris')}
-              className="inline-block min-h-0 w-auto rounded-full border-0 bg-white px-[18px] py-[10px] font-semibold text-ink"
-            >
-              See new arrivals
-            </button>
-          </div>
-          <div className="relative z-[1] flex min-w-0 flex-none gap-[10px]">
-            {newest.map((p) => (
-              <Pic
-                key={p.id}
-                product={p}
-                index={0}
-                className="!aspect-[1/1.1] !w-[96px] !rounded-[12px] !bg-bg max-[700px]:!w-[76px]"
-              />
-            ))}
-          </div>
-        </div>
+        {visibleSlides.map((slide) => {
+          if (slide.kind === 'image') {
+            const desktop = slide.desktopImg || slide.mobileImg || '';
+            const mobile = slide.mobileImg || desktop;
+            const clickable = Boolean(slide.linkType && slide.linkTarget);
+            const imgContent = (
+              <picture className="block w-full bg-ink">
+                {mobile && <source media="(max-width: 700px)" srcSet={mobile} />}
+                <img
+                  src={desktop}
+                  alt={slide.alt || slide.heading || 'Promotional banner'}
+                  className="mx-auto block h-auto w-full object-contain"
+                />
+              </picture>
+            );
+            return (
+              <div
+                key={slide.id}
+                className="relative flex min-w-0 flex-[0_0_100%] snap-center items-center justify-center bg-ink"
+              >
+                {clickable ? (
+                  <button
+                    type="button"
+                    onClick={() => activateSlideLink(slide)}
+                    aria-label={slide.alt || 'Open featured offer'}
+                    className="block w-full min-h-0 rounded-none border-0 bg-transparent p-0 shadow-none hover:translate-y-0 hover:shadow-none active:scale-100"
+                  >
+                    {imgContent}
+                  </button>
+                ) : (
+                  imgContent
+                )}
+              </div>
+            );
+          }
 
-        {/* Slide 2: Custom print */}
-        <div className={`zhs-s3 ${slideBase}`}>
-          <div className="relative z-[1] min-w-0 max-w-[520px] max-[700px]:max-w-[56%]">
-            <Eyebrow text="Custom print" />
-            <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
-              Put your name and number on it
-            </h2>
-            <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
-              Add your name and number to any jersey for {money(+settings.cb)}. Name only is{' '}
-              {money(+settings.cn)}.
-            </p>
-          </div>
-          <div className="zbk" aria-hidden="true">
-            <img src={HIMG.mb} alt="" />
-            <JerseyBackPrint
-              imageUrl={HIMG.mb}
-              name="Treasure"
-              number="19"
-              kit={{ c: '#1c2c5b', f: 'Oswald', l: 'navy' }}
-            />
-          </div>
-        </div>
+          const themeClass = `zhs-${slide.theme || 's1'}`;
+          const art = slide.art || 'none';
+          const bodyText =
+            slide.id === 'slide-custom-print' && slide.body?.includes('club photo')
+              ? `Add your name and number to any jersey for ${money(+settings.cb)}. Name only is ${money(+settings.cn)}.`
+              : slide.id === 'slide-delivery' && !slide.body?.includes('₦')
+                ? `Direct delivery in Lagos, Ogun and Rivers (Port Harcourt). GUO terminal pickup nationwide for ${money(+settings.pickLocal)}.`
+                : slide.body || '';
 
-        {/* Slide 4: Home and away */}
-        <div
-          className={`zhs-s4 ${slideBase} max-[700px]:!flex-row max-[700px]:flex-wrap max-[700px]:items-center max-[700px]:justify-center max-[700px]:gap-[6px_10px]`}
-        >
-          <div className="relative z-[1] grid min-w-0 flex-none place-items-center max-[700px]:order-1 max-[700px]:flex-[0_0_42%]">
-            <img
-              src={HIMG.la}
-              alt="Away kit"
-              className="h-[208px] w-auto -rotate-[8deg] drop-shadow-[0_14px_18px_#0007] max-[700px]:h-[132px]"
-            />
-          </div>
-          <div className="relative z-[1] mx-auto min-w-0 max-w-[520px] text-center max-[700px]:order-2 max-[700px]:flex-[0_0_100%]">
-            <Eyebrow text="Home and away" center />
-            <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
-              Home and away, all in one place
-            </h2>
-            <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
-              Every club has its home and away kits here. Tap below to see every away kit.
-            </p>
-            <button
-              type="button"
-              onClick={() => onQuickSearch('away')}
-              className="inline-block min-h-0 w-auto rounded-full border-0 bg-white px-[18px] py-[10px] font-semibold text-ink"
-            >
-              Browse away kits
-            </button>
-          </div>
-          <div className="relative z-[1] grid min-w-0 flex-none place-items-center max-[700px]:order-1 max-[700px]:flex-[0_0_42%]">
-            <img
-              src={HIMG.lh}
-              alt="Home kit"
-              className="h-[208px] w-auto rotate-[8deg] drop-shadow-[0_14px_18px_#0007] max-[700px]:h-[132px]"
-            />
-          </div>
-        </div>
+          if (art === 'homeaway') {
+            return (
+              <div
+                key={slide.id}
+                className={`${themeClass} ${slideBase} max-[700px]:!flex-row max-[700px]:flex-wrap max-[700px]:items-center max-[700px]:justify-center max-[700px]:gap-[6px_10px]`}
+              >
+                <div className="relative z-[1] grid min-w-0 flex-none place-items-center max-[700px]:order-1 max-[700px]:flex-[0_0_42%]">
+                  <img
+                    src={HIMG.la}
+                    alt="Away kit"
+                    className="h-[208px] w-auto -rotate-[8deg] drop-shadow-[0_14px_18px_#0007] max-[700px]:h-[132px]"
+                  />
+                </div>
+                <div className="relative z-[1] mx-auto min-w-0 max-w-[520px] text-center max-[700px]:order-2 max-[700px]:flex-[0_0_100%]">
+                  {slide.eyebrow && <Eyebrow text={slide.eyebrow} center />}
+                  <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
+                    {slide.heading}
+                  </h2>
+                  {bodyText && (
+                    <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
+                      {bodyText}
+                    </p>
+                  )}
+                  {slide.buttonText && slide.linkType && slide.linkTarget && (
+                    <button
+                      type="button"
+                      onClick={() => activateSlideLink(slide)}
+                      className="inline-block min-h-0 w-auto rounded-full border-0 bg-white px-[18px] py-[10px] font-semibold text-ink"
+                    >
+                      {slide.buttonText}
+                    </button>
+                  )}
+                </div>
+                <div className="relative z-[1] grid min-w-0 flex-none place-items-center max-[700px]:order-1 max-[700px]:flex-[0_0_42%]">
+                  <img
+                    src={HIMG.lh}
+                    alt="Home kit"
+                    className="h-[208px] w-auto rotate-[8deg] drop-shadow-[0_14px_18px_#0007] max-[700px]:h-[132px]"
+                  />
+                </div>
+              </div>
+            );
+          }
 
-        {/* Slide 5: Delivery made simple */}
-        <div className={`zhs-s5 ${slideBase}`}>
-          <div className="relative z-[1] min-w-0 max-w-[520px]">
-            <Eyebrow text="Delivery made simple" />
-            <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
-              Doorstep or terminal pickup
-            </h2>
-            <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
-              Direct delivery in Lagos, Ogun and Rivers (Port Harcourt). GUO terminal pickup
-              nationwide for {money(+settings.pickLocal)}.
-            </p>
-          </div>
-          <div
-            className="relative z-[1] grid h-[156px] w-[156px] flex-none place-items-center rounded-full bg-[#ffffff12] shadow-[0_0_0_1px_#ffffff26,0_0_90px_#8a030399] max-[700px]:h-[92px] max-[700px]:w-[92px] max-[700px]:self-end"
-            aria-hidden="true"
-          >
-            <Icon
-              name="t"
-              size={84}
-              className="h-[84px] w-[84px] stroke-[1.2] text-white max-[700px]:h-[50px] max-[700px]:w-[50px]"
-            />
-          </div>
-        </div>
+          return (
+            <div key={slide.id} className={`${themeClass} ${slideBase}`}>
+              <div
+                className={`relative z-[1] min-w-0 max-w-[520px] ${
+                  art === 'custom' ? 'max-[700px]:max-w-[56%]' : ''
+                }`}
+              >
+                {slide.eyebrow && <Eyebrow text={slide.eyebrow} />}
+                <h2 className="mb-[10px] mt-0 text-[clamp(24px,4.2vw,38px)] font-semibold leading-[1.08] text-white">
+                  {slide.heading}
+                </h2>
+                {bodyText && (
+                  <p className="mb-4 mt-0 text-[15.5px] leading-[1.5] text-[#e8e6e0]">
+                    {bodyText}
+                  </p>
+                )}
+                {slide.buttonText && slide.linkType && slide.linkTarget && (
+                  <button
+                    type="button"
+                    onClick={() => activateSlideLink(slide)}
+                    className="inline-block min-h-0 w-auto rounded-full border-0 bg-white px-[18px] py-[10px] font-semibold text-ink"
+                  >
+                    {slide.buttonText}
+                  </button>
+                )}
+              </div>
+
+              {art === 'newest' && (
+                <div className="relative z-[1] flex min-w-0 flex-none gap-[10px]">
+                  {newest.map((p) => (
+                    <Pic
+                      key={p.id}
+                      product={p}
+                      index={0}
+                      className="!aspect-[1/1.1] !w-[96px] !rounded-[12px] !bg-bg max-[700px]:!w-[76px]"
+                    />
+                  ))}
+                </div>
+              )}
+
+              {art === 'custom' && (
+                <div className="zbk" aria-hidden="true">
+                  <img src={HIMG.mb} alt="" />
+                  <JerseyBackPrint
+                    imageUrl={HIMG.mb}
+                    name="Treasure"
+                    number="19"
+                    kit={{ c: '#1c2c5b', f: 'Oswald', l: 'navy' }}
+                  />
+                </div>
+              )}
+
+              {art === 'delivery' && (
+                <div
+                  className="relative z-[1] grid h-[156px] w-[156px] flex-none place-items-center rounded-full bg-[#ffffff12] shadow-[0_0_0_1px_#ffffff26,0_0_90px_#8a030399] max-[700px]:h-[92px] max-[700px]:w-[92px] max-[700px]:self-end"
+                  aria-hidden="true"
+                >
+                  <Icon
+                    name="t"
+                    size={84}
+                    className="h-[84px] w-[84px] stroke-[1.2] text-white max-[700px]:h-[50px] max-[700px]:w-[50px]"
+                  />
+                </div>
+              )}
+            </div>
+          );
+        })}
       </div>
 
-      {/* Bottom controls: single centered row [prev] [dots] [next] */}
-      <div className="absolute bottom-3 left-0 right-0 z-[3] flex items-center justify-center gap-2">
-        <button
-          type="button"
-          className="zhb-hit relative mx-[6px] grid h-[34px] min-h-0 w-[34px] flex-none place-items-center rounded-full border-0 bg-[#ffffffe6] p-0 text-ink hover:bg-white"
-          onClick={() => {
-            go(cur - 1);
-            play();
-          }}
-          aria-label="Previous"
-        >
-          <Icon name="l" size={18} />
-        </button>
-        {Array.from({ length: SLIDE_COUNT }).map((_, k) => (
+      {count > 1 && (
+        <div className="absolute bottom-3 left-0 right-0 z-[3] flex items-center justify-center gap-2">
           <button
-            key={k}
             type="button"
-            aria-label={`Go to slide ${k + 1}`}
+            className="zhb-hit relative mx-[6px] grid h-[34px] min-h-0 w-[34px] flex-none place-items-center rounded-full border-0 bg-[#00000080] p-0 text-white backdrop-blur-sm hover:bg-black/90"
             onClick={() => {
-              go(k);
+              go(cur - 1);
               play();
             }}
-            className={`dot-hit relative h-[9px] min-h-0 rounded-full border-0 p-0 transition-[0.25s] ${
-              cur === k ? 'w-[26px] bg-white' : 'w-[9px] bg-[#ffffff66]'
-            }`}
-          />
-        ))}
-        <button
-          type="button"
-          className="zhb-hit relative mx-[6px] grid h-[34px] min-h-0 w-[34px] flex-none place-items-center rounded-full border-0 bg-[#ffffffe6] p-0 text-ink hover:bg-white"
-          onClick={() => {
-            go(cur + 1);
-            play();
-          }}
-          aria-label="Next"
-        >
-          <Icon name="r" size={18} />
-        </button>
-      </div>
+            aria-label="Previous slide"
+          >
+            <Icon name="l" size={18} />
+          </button>
+          {visibleSlides.map((s, k) => (
+            <button
+              key={s.id}
+              type="button"
+              aria-label={`Go to slide ${k + 1}`}
+              onClick={() => {
+                go(k);
+                play();
+              }}
+              className={`dot-hit relative h-[9px] min-h-0 rounded-full border-0 p-0 shadow-sm transition-[0.25s] ${
+                cur === k ? 'w-[26px] bg-white' : 'w-[9px] bg-[#ffffff88]'
+              }`}
+            />
+          ))}
+          <button
+            type="button"
+            className="zhb-hit relative mx-[6px] grid h-[34px] min-h-0 w-[34px] flex-none place-items-center rounded-full border-0 bg-[#00000080] p-0 text-white backdrop-blur-sm hover:bg-black/90"
+            onClick={() => {
+              go(cur + 1);
+              play();
+            }}
+            aria-label="Next slide"
+          >
+            <Icon name="r" size={18} />
+          </button>
+        </div>
+      )}
     </section>
   );
 }

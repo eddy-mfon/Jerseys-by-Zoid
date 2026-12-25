@@ -3,8 +3,8 @@ import { destOf, modeName } from './delivery';
 import { imgSrc, money } from './format';
 import { drawJerseyBackPrintOnCanvas, getContainedRect } from './jerseyPrint';
 import { kit } from './kits';
-import { calculateOrderTotals, cfee, lineProductTotal, nn } from './pricing';
-import type { CartLine, CheckoutDraft, Product, Settings } from '../types';
+import { calculateOrderTotals, cfee, lineProductTotal, nn, unitPriceForLine } from './pricing';
+import type { CartLine, CheckoutDraft, Product, Settings, StorefrontSection } from '../types';
 
 /** Word-wraps text cleanly so long names/addresses never overflow or get cut off on the PNG card. */
 function wrapLines(
@@ -91,10 +91,11 @@ export async function generateCardImg(
   fee: number,
   _total: number,
   products: Product[],
-  settings: Settings
+  settings: Settings,
+  sections?: StorefrontSection[]
 ): Promise<string> {
   const getP = (c: CartLine): Product => products.find((p) => p.id === c.id)!;
-  const totals = calculateOrderTotals(snap, products, settings, fee);
+  const totals = calculateOrderTotals(snap, products, settings, fee, sections);
 
   // Measure with an offscreen context first so canvas height fits every wrapped line accurately
   const measureCv = document.createElement('canvas');
@@ -287,7 +288,8 @@ export async function generateCardImg(
     }
 
     const tx = PAD + S + 24;
-    const prodAmt = lineProductTotal(c, products);
+    const prodAmt = lineProductTotal(c, products, sections);
+    const unitAmt = unitPriceForLine(c, products, sections);
     const custEach = cfee(c, settings);
     const custAmt = c.qty * custEach;
 
@@ -303,7 +305,7 @@ export async function generateCardImg(
       F(400, 17),
       c.pre ? '#8a0303' : '#6b6e68'
     );
-    t(`Product: ${money(pp.price)} × ${c.qty}`, tx, y + 84, F(400, 17), '#6b6e68');
+    t(`Product: ${money(unitAmt)} × ${c.qty}`, tx, y + 84, F(400, 17), '#6b6e68');
 
     // Right column: explicit line amounts
     t(money(prodAmt), W - PAD, y + 30, F(600, 20), '#1c211e', 'right');

@@ -1,4 +1,6 @@
 import { useMemo, useState } from 'react';
+import { AdminStorefront } from '../components/AdminStorefront';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { Icon } from '../components/Icons';
 import { Modal } from '../components/Modal';
 import { Pic } from '../components/Pic';
@@ -7,12 +9,27 @@ import {
   SupplierDeliveryCardContent,
 } from '../components/SupplierDeliveryCardModal';
 import { LEAGUES, SZ } from '../data/catalog';
-import { ago, fmtQ, isPre, makeProduct, money, pendCount, rawSizes } from '../lib/format';
+import { ago, fmtQ, isPre, list as parseSizeList, makeProduct, money, pendCount, rawSizes } from '../lib/format';
+import { downloadPngDataUrl, resolveOrderDisplayItems } from '../lib/order';
 import { cfee, lineProductTotal } from '../lib/pricing';
-import type { AdminTab, Database, Order, Product, Settings, StockUpdate } from '../types';
+import { DEFAULT_SECTION_IDS, isRetroProduct } from '../lib/storefront';
+import type {
+  AdminTab,
+  Database,
+  KnownClub,
+  Order,
+  Product,
+  Settings,
+  StockUpdate,
+  StorefrontConfig,
+  StorefrontSection,
+} from '../types';
 
 interface AdminPageProps {
   db: Database;
+  storefrontDraft: StorefrontConfig;
+  storefrontLive: StorefrontConfig;
+  clubs: KnownClub[];
   tab: AdminTab;
   onTabChange: (t: AdminTab) => void;
   onLogout: () => void;
@@ -20,13 +37,27 @@ interface AdminPageProps {
   onMarkSupplierSent: (index: number, supplier: 'lagos' | 'ph') => void;
   onApproveUpdate: (u: StockUpdate) => void;
   onRejectUpdate: (id: number) => void;
-  onSaveProduct: (product: Product) => void;
+  onSaveProduct: (product: Product, sectionIds: string[]) => void;
+  onDeleteProduct: (productId: number) => void;
   onSaveSettings: (settings: Settings) => void;
+  onUpdateStorefrontDraft: (next: StorefrontConfig) => void;
+  onPublishStorefront: () => void;
+  onDiscardStorefrontDraft: () => void;
+  onPreviewStorefront: () => void;
+  onSaveClubs: (clubs: KnownClub[]) => void;
   onToast: (message: string) => void;
 }
 
 const ORDER_STATUSES = ['New', 'Paid', 'Processing', 'Delivered'] as const;
-const TABS: readonly AdminTab[] = ['Orders', 'Updates', 'Products', 'Stock', 'Settings'];
+const TABS: readonly AdminTab[] = ['Storefront', 'Orders', 'Updates', 'Products', 'Stock', 'Settings'];
+const PRODUCT_CATEGORIES = [
+  'Jerseys',
+  'Football kits',
+  'Birthday packages',
+  'Football Boots',
+  'Zoid Specials',
+] as const;
+const PRODUCT_SEASONS = ['New season', 'Old season', 'Retro'] as const;
 
 interface SettingFieldDef {
   key: keyof Settings;
@@ -242,6 +273,7 @@ function AdminOrderDetailModal({
   orderIndex,
   products,
   settings,
+  sections,
   onStatusChange,
   onMarkSupplierSent,
   onGoSettings,
@@ -252,6 +284,7 @@ function AdminOrderDetailModal({
   orderIndex: number;
   products: Product[];
   settings: Settings;
+  sections?: StorefrontSection[];
   onStatusChange: (index: number, status: string) => void;
   onMarkSupplierSent: (index: number, supplier: 'lagos' | 'ph') => void;
   onGoSettings: () => void;
@@ -259,7 +292,11 @@ function AdminOrderDetailModal({
   onToast: (msg: string) => void;
 }) {
   const [viewMode, setViewMode] = useState<'admin' | 'supplier'>('admin');
-  const items = order.items || [];
+  const resolvedItems = useMemo(
+    () => resolveOrderDisplayItems(order, products),
+    [order, products]
+  );
+  const items = useMemo(() => resolvedItems.map((r) => r.line), [resolvedItems]);
   const isPreOrder = Boolean(order.pre) || items.some((c) => Boolean(c.pre));
 
   const handleCopyText = () => {
@@ -373,7 +410,12 @@ function AdminOrderDetailModal({
         ) : (
           <div className="space-y-4">
             <div className="grid grid-cols-[minmax(0,0.85fr)_minmax(0,1.15fr)] gap-4 rounded-[16px] border border-line bg-white p-4 max-[580px]:grid-cols-1">
-              <OrderJerseyCollage items={items} products={products} className="!aspect-square" />
+              <OrderJerseyCollage
+                items={items}
+                products={products}
+                eager
+                className="!aspect-square"
+              />
 
               <div className="min-w-0 space-y-3">
                 <dl className="grid gap-2 text-[13.5px]">
@@ -439,33 +481,90 @@ function AdminOrderDetailModal({
                 </h3>
                 <ul className="grid list-none gap-2.5 p-0">
                   {items.map((c, idx) => {
-                    const p = products.find((x) => x.id === c.id);
-                    const prodAmt = p ? lineProductTotal(c, products) : 0;
+                    const p = resolvedItems[idx]?.product;
+                    const label = resolvedItems[idx]?.label || `Jersey #${c.id}`;
+                    const prodAmt =
+                      c.unitPrice != null
+                        ? c.unitPrice * c.qty
+                        : p
+                          ? lineProductTotal(c, products, sections)
+                          : 0;
                     const custEach = cfee(c, settings);
                     return (
                       <li
                         key={`${c.id}-${c.size}-${idx}`}
-                        className="flex items-start justify-between gap-3 rounded-[10px] bg-bg px-3 py-2.5 text-[13.5px]"
+                        className="flex flex-col gap-2 rounded-[10px] bg-bg px-3 py-2.5 text-[13.5px]"
                       >
-                        <div className="min-w-0">
-                          <b className="block font-semibold text-ink">
-                            {c.qty} × {p ? p.n : `Jersey #${c.id}`}
-                            {Boolean(c.pre) && (
-                              <span className="ml-2 inline-block rounded-full bg-accent px-2 py-[1px] align-middle text-[9.5px] font-bold uppercase tracking-[0.04em] text-white">
-                                Pre-order
-                              </span>
-                            )}
-                          </b>
-                          <span className="text-[12px] text-mut">
-                            Size {c.size}
-                            {c.x ? ` · Print: ${c.x}` : ''}
-                            {c.customImg ? ' · Uploaded photo' : ''}
-                          </span>
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <b className="block font-semibold text-ink">
+                              {c.qty} × {label}
+                              {Boolean(c.pre) && (
+                                <span className="ml-2 inline-block rounded-full bg-accent px-2 py-[1px] align-middle text-[9.5px] font-bold uppercase tracking-[0.04em] text-white">
+                                  Pre-order
+                                </span>
+                              )}
+                              {c.sectionTitle && p && c.unitPrice != null && c.unitPrice !== p.price && (
+                                <span className="ml-2 inline-block rounded-full bg-pill px-2 py-[1px] align-middle text-[9.5px] font-semibold text-accent">
+                                  {c.sectionTitle} offer
+                                </span>
+                              )}
+                            </b>
+                            <span className="text-[12px] text-mut">
+                              Size {c.size}
+                              {c.x ? ` · Print: ${c.x}` : ''}
+                              {c.customImg || c.customImgUrl ? ' · Reference photo attached' : ''}
+                            </span>
+                          </div>
+                          {p && (
+                            <b className="whitespace-nowrap font-semibold text-ink">
+                              {money(prodAmt + custEach * c.qty)}
+                            </b>
+                          )}
                         </div>
-                        {p && (
-                          <b className="whitespace-nowrap font-semibold text-ink">
-                            {money(prodAmt + custEach * c.qty)}
-                          </b>
+                        {(c.customImg || c.customImgUrl) && (
+                          <div className="flex flex-wrap items-center gap-3 rounded-[9px] border border-line bg-white p-2.5">
+                            {c.customImg && (
+                              <img
+                                src={c.customImg}
+                                alt={`Customer reference for ${p?.n || `Jersey #${c.id}`}`}
+                                className="h-20 w-20 flex-none rounded-[7px] border border-line bg-bg object-contain p-1"
+                              />
+                            )}
+                            <div className="min-w-0 flex-1">
+                              <b className="block text-[12.5px] font-semibold text-ink">
+                                Customer uploaded reference photo
+                              </b>
+                              {c.customImgUrl ? (
+                                <a
+                                  href={c.customImgUrl}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="mt-0.5 block break-all text-[12px] font-medium text-accent underline"
+                                >
+                                  {c.customImgUrl}
+                                </a>
+                              ) : (
+                                <span className="block text-[11.5px] text-mut">
+                                  Saved locally with this order.
+                                </span>
+                              )}
+                            </div>
+                            {c.customImg && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  downloadPngDataUrl(
+                                    c.customImg!,
+                                    `zoid-preorder-${order.no}-${idx + 1}.png`
+                                  )
+                                }
+                                className="min-h-[36px] rounded-[8px] px-3 text-[12px] font-medium"
+                              >
+                                Download
+                              </button>
+                            )}
+                          </div>
                         )}
                       </li>
                     );
@@ -533,56 +632,146 @@ function AdminOrderDetailModal({
   );
 }
 
+function movePhoto<T>(arr: T[], from: number, to: number): T[] {
+  if (to < 0 || to >= arr.length || from === to) return arr;
+  const copy = [...arr];
+  const [item] = copy.splice(from, 1);
+  copy.splice(to, 0, item);
+  return copy;
+}
+
 function ProductEditor({
   initial,
   isNew,
+  sections,
+  clubs,
   onBack,
   onSave,
+  onDelete,
   onToast,
 }: {
   initial: Product;
   isNew: boolean;
+  sections: StorefrontSection[];
+  clubs: KnownClub[];
   onBack: () => void;
-  onSave: (p: Product) => void;
+  onSave: (p: Product, sectionIds: string[]) => void;
+  onDelete: (id: number) => void;
   onToast: (m: string) => void;
 }) {
   const [name, setName] = useState(initial.n);
+  const [club, setClub] = useState(initial.club || '');
   const [cat, setCat] = useState(initial.cat);
   const [league, setLeague] = useState(initial.league);
   const [season, setSeason] = useState(initial.season);
   const [price, setPrice] = useState(String(initial.price));
   const [lb, setLb] = useState(String(initial.lb));
   const [pb, setPb] = useState(String(initial.pb));
-  const [ls, setLs] = useState(initial.ls);
-  const [ps, setPs] = useState(initial.ps);
+  const [lsSet, setLsSet] = useState<Set<string>>(() => new Set(parseSizeList(initial.ls)));
+  const [psSet, setPsSet] = useState<Set<string>>(() => new Set(parseSizeList(initial.ps)));
   const [pub, setPub] = useState(initial.pub);
   const [feat, setFeat] = useState(initial.feat);
-  const [img, setImg] = useState<string[]>([...initial.img]);
+  const [retro, setRetro] = useState(() => isRetroProduct(initial, sections));
+  const [allowCustom, setAllowCustom] = useState(initial.allowCustom !== false);
+  const [img, setImg] = useState<string[]>(() =>
+    (Array.isArray(initial.img) ? initial.img : []).filter(
+      (u): u is string => typeof u === 'string' && u.trim().length > 0
+    )
+  );
+  const [selectedSections, setSelectedSections] = useState<Set<string>>(() => {
+    const ids = new Set<string>(initial.sections || []);
+    for (const s of sections) {
+      if (s.productIds.includes(initial.id)) ids.add(s.id);
+    }
+    return ids;
+  });
+  const [dragImgIdx, setDragImgIdx] = useState<number | null>(null);
+  const [confirmDelete, setConfirmDelete] = useState<
+    | { kind: 'product' }
+    | { kind: 'photo'; index: number }
+    | null
+  >(null);
 
   const base = Number(lb) || Number(pb) || 0;
   const computedMargin = base ? ((Number(price) / base - 1) * 100).toFixed(1) : '';
   const [marginOverride, setMarginOverride] = useState<string | null>(null);
   const marginVal = marginOverride !== null ? marginOverride : computedMargin;
 
-  const handleFile = (idx: number, file: File | undefined) => {
-    if (!file) return;
-    const im = new Image();
-    const u = URL.createObjectURL(file);
-    im.onload = () => {
-      const c = document.createElement('canvas');
-      const k = Math.min(1, 700 / im.width);
-      c.width = im.width * k;
-      c.height = im.height * k;
-      c.getContext('2d')?.drawImage(im, 0, 0, c.width, c.height);
-      const dataUrl = c.toDataURL('image/jpeg', 0.75);
-      setImg((prev) => {
-        const next = [...prev];
-        next[idx] = dataUrl;
-        return next;
-      });
-      URL.revokeObjectURL(u);
-    };
-    im.src = u;
+  const toggleSize = (target: 'ls' | 'ps', sz: string) => {
+    const setter = target === 'ls' ? setLsSet : setPsSet;
+    setter((prev) => {
+      const next = new Set(prev);
+      if (next.has(sz)) next.delete(sz);
+      else next.add(sz);
+      return next;
+    });
+  };
+
+  const setAllSizes = (target: 'ls' | 'ps', on: boolean) => {
+    const setter = target === 'ls' ? setLsSet : setPsSet;
+    setter(on ? new Set(SZ) : new Set());
+  };
+
+  const handleUploadPhotos = (files: FileList | null) => {
+    if (!files || !files.length) return;
+    const valid = Array.from(files).filter(
+      (f) =>
+        ['image/jpeg', 'image/png', 'image/webp'].includes(f.type) ||
+        /\.(jpe?g|png|webp)$/i.test(f.name)
+    );
+    if (!valid.length) {
+      onToast('Please choose JPG, PNG, or WebP images.');
+      return;
+    }
+    let loaded = 0;
+    const collected: string[] = [];
+    valid.forEach((file, idx) => {
+      const im = new Image();
+      const u = URL.createObjectURL(file);
+      im.onload = () => {
+        const c = document.createElement('canvas');
+        const k = Math.min(1, 800 / Math.max(1, im.width));
+        c.width = Math.max(1, Math.round(im.width * k));
+        c.height = Math.max(1, Math.round(im.height * k));
+        c.getContext('2d')?.drawImage(im, 0, 0, c.width, c.height);
+        const outType =
+          file.type === 'image/png' || /\.png$/i.test(file.name)
+            ? 'image/png'
+            : file.type === 'image/webp' || /\.webp$/i.test(file.name)
+              ? 'image/webp'
+              : 'image/jpeg';
+        collected[idx] =
+          outType === 'image/png' ? c.toDataURL('image/png') : c.toDataURL(outType, 0.78);
+        URL.revokeObjectURL(u);
+        loaded++;
+        if (loaded === valid.length) {
+          setImg((prev) => [...prev, ...collected.filter(Boolean)]);
+          onToast(
+            `${collected.filter(Boolean).length} photo${collected.filter(Boolean).length === 1 ? '' : 's'} added.`
+          );
+        }
+      };
+      im.onerror = () => {
+        URL.revokeObjectURL(u);
+        loaded++;
+        if (loaded === valid.length && collected.filter(Boolean).length) {
+          setImg((prev) => [...prev, ...collected.filter(Boolean)]);
+        }
+      };
+      im.src = u;
+    });
+  };
+
+  const toggleSection = (sectionId: string) => {
+    setSelectedSections((prev) => {
+      const next = new Set(prev);
+      if (next.has(sectionId)) next.delete(sectionId);
+      else next.add(sectionId);
+      if (sectionId === DEFAULT_SECTION_IDS.retroKits) {
+        setRetro(next.has(sectionId));
+      }
+      return next;
+    });
   };
 
   const handleSave = () => {
@@ -590,172 +779,454 @@ function ProductEditor({
       onToast('Add a name and a price.');
       return;
     }
-    onSave({
-      ...initial,
-      n: name,
-      cat,
-      league,
-      season,
-      price: Number(price),
-      lb: Number(lb),
-      pb: Number(pb),
-      ls,
-      ps,
-      pub,
-      feat,
-      img,
-    });
+    const orderedLs = SZ.filter((z) => lsSet.has(z)).join(',');
+    const orderedPs = SZ.filter((z) => psSet.has(z)).join(',');
+    const nextSections = [...selectedSections];
+    if (retro && sections.some((s) => s.id === DEFAULT_SECTION_IDS.retroKits) && !nextSections.includes(DEFAULT_SECTION_IDS.retroKits)) {
+      nextSections.push(DEFAULT_SECTION_IDS.retroKits);
+    }
+    onSave(
+      {
+        ...initial,
+        n: name.trim(),
+        club: club.trim() || undefined,
+        cat,
+        league,
+        season: retro && !season ? 'Retro' : season,
+        price: Number(price),
+        lb: Number(lb),
+        pb: Number(pb),
+        ls: orderedLs,
+        ps: orderedPs,
+        pub,
+        feat,
+        retro,
+        allowCustom,
+        sections: nextSections,
+        img: img.filter(Boolean),
+        stock: Boolean(orderedLs || orderedPs),
+      },
+      nextSections
+    );
     onBack();
   };
 
   return (
-    <div className="mx-auto max-w-[640px] rounded-[16px] border border-line bg-white p-5">
-      <button
-        type="button"
-        onClick={onBack}
-        className="inline-flex min-h-[42px] items-center gap-[6px] rounded-full border border-line bg-transparent px-[18px] py-0"
-      >
-        <Icon name="l" size={16} /> Back to products
-      </button>
-      <h2 className="my-[14px] text-[20px] font-semibold">
+    <div className="mx-auto max-w-[740px] space-y-4 rounded-[16px] border border-line bg-white p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button
+          type="button"
+          onClick={onBack}
+          className="inline-flex min-h-[42px] items-center gap-[6px] rounded-full border border-line bg-transparent px-[18px] py-0"
+        >
+          <Icon name="l" size={16} /> Back to products
+        </button>
+        {!isNew && (
+          <button
+            type="button"
+            onClick={() => setConfirmDelete({ kind: 'product' })}
+            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-full px-4 text-[13px] font-medium text-accent hover:border-accent"
+          >
+            <Icon name="n" size={14} /> Delete product
+          </button>
+        )}
+      </div>
+
+      <h2 className="m-0 text-[22px] font-semibold">
         {isNew ? 'New product' : 'Edit product'}
       </h2>
 
-      <label>
-        Name
-        <input value={name} onChange={(e) => setName(e.target.value)} />
-      </label>
-      <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
-        <label>
-          Category
-          <select value={cat} onChange={(e) => setCat(e.target.value)}>
-            {['Jerseys', 'Football Boots', 'Zoid Specials'].map((c) => (
-              <option key={c}>{c}</option>
+      <div className="grid grid-cols-2 gap-3 max-[540px]:grid-cols-1">
+        <label className="m-0">
+          Product name *
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Arsenal Home 2026/27"
+            className="mb-0 mt-1"
+          />
+        </label>
+        <label className="m-0">
+          Club / team <span className="font-normal text-mut">(optional)</span>
+          <input
+            list="admin-club-options"
+            value={club}
+            onChange={(e) => setClub(e.target.value)}
+            placeholder="e.g. Arsenal"
+            className="mb-0 mt-1"
+          />
+          <datalist id="admin-club-options">
+            {clubs.map(([c]) => (
+              <option key={c} value={c} />
             ))}
-          </select>
-        </label>
-        <label>
-          League
-          <select value={league} onChange={(e) => setLeague(e.target.value)}>
-            {[...LEAGUES, 'Other'].map((l) => (
-              <option key={l}>{l}</option>
-            ))}
-          </select>
-        </label>
-      </div>
-      <label>
-        Season
-        <select value={season} onChange={(e) => setSeason(e.target.value)}>
-          <option value="">None</option>
-          {['New season', 'Old season'].map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-      </label>
-      <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
-        <label>
-          Your price (₦)
-          <input
-            type="number"
-            step="any"
-            inputMode="decimal"
-            value={price}
-            onChange={(e) => {
-              setPrice(e.target.value);
-              setMarginOverride(null);
-            }}
-          />
-        </label>
-        <label>
-          Margin % on supplier price
-          <input
-            type="number"
-            step="any"
-            inputMode="decimal"
-            value={marginVal}
-            onChange={(e) => {
-              setMarginOverride(e.target.value);
-              if (base) {
-                setPrice((base * (1 + Number(e.target.value) / 100)).toFixed(2));
-              }
-            }}
-          />
-        </label>
-      </div>
-      <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
-        <label>
-          Lagos base price
-          <input
-            type="number"
-            step="any"
-            inputMode="decimal"
-            value={lb}
-            onChange={(e) => {
-              setLb(e.target.value);
-              setMarginOverride(null);
-            }}
-          />
-        </label>
-        <label>
-          Port Harcourt base price
-          <input
-            type="number"
-            step="any"
-            inputMode="decimal"
-            value={pb}
-            onChange={(e) => {
-              setPb(e.target.value);
-              setMarginOverride(null);
-            }}
-          />
-        </label>
-      </div>
-      <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
-        <label>
-          Lagos sizes, e.g. L,XL
-          <input value={ls} onChange={(e) => setLs(e.target.value)} />
-        </label>
-        <label>
-          Port Harcourt sizes
-          <input value={ps} onChange={(e) => setPs(e.target.value)} />
+          </datalist>
         </label>
       </div>
 
-      {(['Front', 'Back'] as const).map((label, i) => (
-        <label key={label} className="mb-3 flex items-center gap-3">
-          <span className="grid h-16 w-16 flex-none place-items-center overflow-hidden rounded-[10px] bg-card">
-            {img[i] && <img src={img[i]} alt="" className="h-full w-full object-contain" />}
+      <div className="grid grid-cols-3 gap-3 max-[620px]:grid-cols-1">
+        <label className="m-0">
+          Category
+          <select value={cat} onChange={(e) => setCat(e.target.value)} className="mb-0 mt-1">
+            {PRODUCT_CATEGORIES.map((c) => (
+              <option key={c} value={c}>
+                {c}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="m-0">
+          League
+          <select value={league} onChange={(e) => setLeague(e.target.value)} className="mb-0 mt-1">
+            {[...LEAGUES, 'Other'].map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="m-0">
+          Season
+          <select
+            value={season}
+            onChange={(e) => {
+              const v = e.target.value;
+              setSeason(v);
+              if (v === 'Retro') setRetro(true);
+            }}
+            className="mb-0 mt-1"
+          >
+            <option value="">None</option>
+            {PRODUCT_SEASONS.map((s) => (
+              <option key={s} value={s}>
+                {s}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+
+      {/* Pricing */}
+      <div className="rounded-[12px] border border-line bg-bg/40 p-3.5">
+        <div className="grid grid-cols-2 gap-3 max-[520px]:grid-cols-1">
+          <label className="m-0">
+            Your price (₦) *
+            <input
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={price}
+              onChange={(e) => {
+                setPrice(e.target.value);
+                setMarginOverride(null);
+              }}
+              className="mb-0 mt-1"
+            />
+          </label>
+          <label className="m-0">
+            Margin % on supplier price
+            <input
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={marginVal}
+              onChange={(e) => {
+                setMarginOverride(e.target.value);
+                if (base) {
+                  setPrice((base * (1 + Number(e.target.value) / 100)).toFixed(2));
+                }
+              }}
+              className="mb-0 mt-1"
+            />
+          </label>
+          <label className="m-0">
+            Lagos base price (₦)
+            <input
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={lb}
+              onChange={(e) => {
+                setLb(e.target.value);
+                setMarginOverride(null);
+              }}
+              className="mb-0 mt-1"
+            />
+          </label>
+          <label className="m-0">
+            Port Harcourt base price (₦)
+            <input
+              type="number"
+              step="any"
+              inputMode="decimal"
+              value={pb}
+              onChange={(e) => {
+                setPb(e.target.value);
+                setMarginOverride(null);
+              }}
+              className="mb-0 mt-1"
+            />
+          </label>
+        </div>
+      </div>
+
+      {/* Clickable size toggles (never typed) */}
+      <div className="space-y-3 rounded-[12px] border border-line bg-bg/40 p-3.5">
+        <div>
+          <b className="block text-[14px] font-semibold text-ink">Available sizes</b>
+          <span className="text-[12px] text-mut">
+            Tap to turn sizes on or off. Customers only see the sizes you select.
           </span>
-          <span className="flex-1">
-            {label} photo
+        </div>
+
+        {(
+          [
+            ['ls', 'Lagos sizes', lsSet],
+            ['ps', 'Port Harcourt sizes', psSet],
+          ] as const
+        ).map(([target, title, set]) => (
+          <div key={target}>
+            <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[13px] font-medium text-ink">{title}</span>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setAllSizes(target, true)}
+                  className="min-h-[30px] rounded-full px-2.5 py-0 text-[11.5px] font-medium"
+                >
+                  All
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setAllSizes(target, false)}
+                  className="min-h-[30px] rounded-full px-2.5 py-0 text-[11.5px] font-medium text-mut"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="flex flex-wrap gap-2" role="group" aria-label={title}>
+              {SZ.map((sz) => {
+                const active = set.has(sz);
+                return (
+                  <button
+                    key={sz}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleSize(target, sz)}
+                    className={`min-h-[42px] min-w-[54px] rounded-[9px] px-3 text-[13.5px] font-semibold ${
+                      active ? 'z-on' : 'bg-white text-ink'
+                    }`}
+                  >
+                    {sz}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {/* Photos (20+ supported, reorder, delete, choose cover, no fixed front/back) */}
+      <div className="space-y-3 rounded-[12px] border border-line bg-bg/40 p-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <b className="block text-[14px] font-semibold text-ink">
+              Photos ({img.length})
+            </b>
+            <span className="text-[12px] text-mut">
+              Upload as many photos as you like (20+ supported). A single front photo is completely
+              fine — no empty back slot will show.
+            </span>
+          </div>
+          <label className="m-0 inline-flex min-h-[42px] cursor-pointer items-center justify-center rounded-full bg-ink px-4 text-[13px] font-semibold text-white hover:bg-accent">
+            + Upload photos
             <input
               type="file"
-              accept="image/*"
-              onChange={(e) => handleFile(i, e.target.files?.[0])}
-              className="my-1 p-2"
+              accept="image/jpeg,image/png,image/webp"
+              multiple
+              className="sr-only"
+              onChange={(e) => {
+                handleUploadPhotos(e.target.files);
+                e.target.value = '';
+              }}
             />
-          </span>
-        </label>
-      ))}
+          </label>
+        </div>
 
-      <div className="flex flex-wrap gap-6 py-2">
-        <label className="mb-0 flex items-center gap-[10px] font-normal">
+        {img.length === 0 ? (
+          <p className="rounded-[10px] border border-dashed border-line bg-white px-4 py-6 text-center text-[13px] text-mut">
+            No photos yet. Customers can still pre-order by uploading a picture if needed.
+          </p>
+        ) : (
+          <div className="grid grid-cols-3 gap-2.5 max-[560px]:grid-cols-2">
+            {img.map((url, idx) => (
+              <div
+                key={`${idx}-${url.slice(0, 24)}`}
+                draggable
+                onDragStart={() => setDragImgIdx(idx)}
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={() => {
+                  if (dragImgIdx != null && dragImgIdx !== idx) {
+                    setImg((prev) => movePhoto(prev, dragImgIdx, idx));
+                  }
+                  setDragImgIdx(null);
+                }}
+                onDragEnd={() => setDragImgIdx(null)}
+                className={`relative flex flex-col gap-1.5 rounded-[12px] border bg-white p-2 ${
+                  idx === 0
+                    ? 'border-2 border-ink'
+                    : dragImgIdx === idx
+                      ? 'border-accent opacity-70'
+                      : 'border-line'
+                }`}
+              >
+                <div className="relative aspect-square overflow-hidden rounded-[8px] bg-bg">
+                  <img
+                    src={url}
+                    alt={`Product photo ${idx + 1}`}
+                    className="h-full w-full object-contain p-1"
+                  />
+                  {idx === 0 && (
+                    <span className="absolute left-1.5 top-1.5 rounded-full bg-ink px-2 py-[2px] text-[10px] font-bold uppercase tracking-[0.04em] text-white">
+                      Cover
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1">
+                  {idx > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setImg((prev) => movePhoto(prev, idx, 0))}
+                      className="min-h-[30px] rounded-[7px] px-2 py-0 text-[11px] font-semibold"
+                    >
+                      Make cover
+                    </button>
+                  ) : (
+                    <span className="px-1 text-[11px] font-semibold text-mut">Main photo</span>
+                  )}
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      type="button"
+                      aria-label={`Move photo ${idx + 1} earlier`}
+                      disabled={idx === 0}
+                      onClick={() => setImg((prev) => movePhoto(prev, idx, idx - 1))}
+                      className="grid min-h-[30px] w-[30px] place-items-center rounded-[7px] p-0 disabled:opacity-30"
+                    >
+                      <Icon name="l" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Move photo ${idx + 1} later`}
+                      disabled={idx === img.length - 1}
+                      onClick={() => setImg((prev) => movePhoto(prev, idx, idx + 1))}
+                      className="grid min-h-[30px] w-[30px] place-items-center rounded-[7px] p-0 disabled:opacity-30"
+                    >
+                      <Icon name="r" size={13} />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label={`Delete photo ${idx + 1}`}
+                      onClick={() => setConfirmDelete({ kind: 'photo', index: idx })}
+                      className="grid min-h-[30px] w-[30px] place-items-center rounded-[7px] p-0 text-mut hover:border-accent hover:text-accent"
+                    >
+                      <Icon name="x" size={13} />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {/* Sections membership */}
+      {sections.length > 0 && (
+        <div className="space-y-2 rounded-[12px] border border-line bg-bg/40 p-3.5">
+          <b className="block text-[14px] font-semibold text-ink">Show in homepage sections</b>
+          <span className="block text-[12px] text-mut">
+            Tick which sections this product belongs to.
+          </span>
+          <div className="grid grid-cols-2 gap-2 pt-1 max-[520px]:grid-cols-1">
+            {sections
+              .filter((s) => !s.isDefaultAllOther)
+              .map((sec) => (
+                <label
+                  key={sec.id}
+                  className={`m-0 flex cursor-pointer items-center gap-2.5 rounded-[10px] border px-3 py-2.5 text-[13.5px] font-normal ${
+                    selectedSections.has(sec.id)
+                      ? 'border-ink bg-white font-medium'
+                      : 'border-line bg-white/70'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={selectedSections.has(sec.id)}
+                    onChange={() => toggleSection(sec.id)}
+                    className="m-0 h-5 w-5 flex-none accent-accent"
+                  />
+                  <span className="truncate">{sec.title}</span>
+                </label>
+              ))}
+          </div>
+        </div>
+      )}
+
+      {/* Visibility & customization toggles */}
+      <div className="grid grid-cols-2 gap-3 rounded-[12px] border border-line bg-bg/40 p-3.5 max-[520px]:grid-cols-1">
+        <label className="m-0 flex cursor-pointer items-center gap-[10px] text-[13.5px] font-normal">
           <input
             type="checkbox"
             checked={pub}
             onChange={(e) => setPub(e.target.checked)}
             className="m-0 h-[20px] w-[20px] flex-none accent-accent"
           />
-          Published
+          <span>
+            <b className="block font-semibold text-ink">Visible in shop</b>
+            <small className="text-mut">Published for customers to browse</small>
+          </span>
         </label>
-        <label className="mb-0 flex items-center gap-[10px] font-normal">
+        <label className="m-0 flex cursor-pointer items-center gap-[10px] text-[13.5px] font-normal">
+          <input
+            type="checkbox"
+            checked={allowCustom}
+            onChange={(e) => setAllowCustom(e.target.checked)}
+            className="m-0 h-[20px] w-[20px] flex-none accent-accent"
+          />
+          <span>
+            <b className="block font-semibold text-ink">Allow customization</b>
+            <small className="text-mut">Name &amp; number print checkbox</small>
+          </span>
+        </label>
+        <label className="m-0 flex cursor-pointer items-center gap-[10px] text-[13.5px] font-normal">
+          <input
+            type="checkbox"
+            checked={retro}
+            onChange={(e) => {
+              const checked = e.target.checked;
+              setRetro(checked);
+              if (checked && sections.some((s) => s.id === DEFAULT_SECTION_IDS.retroKits)) {
+                setSelectedSections((prev) => new Set(prev).add(DEFAULT_SECTION_IDS.retroKits));
+              }
+            }}
+            className="m-0 h-[20px] w-[20px] flex-none accent-accent"
+          />
+          <span>
+            <b className="block font-semibold text-ink">Retro kit</b>
+            <small className="text-mut">Matches the “Retro” filter</small>
+          </span>
+        </label>
+        <label className="m-0 flex cursor-pointer items-center gap-[10px] text-[13.5px] font-normal">
           <input
             type="checkbox"
             checked={feat}
             onChange={(e) => setFeat(e.target.checked)}
             className="m-0 h-[20px] w-[20px] flex-none accent-accent"
           />
-          Featured
+          <span>
+            <b className="block font-semibold text-ink">Featured</b>
+            <small className="text-mut">Highlight in default bestsellers</small>
+          </span>
         </label>
       </div>
 
@@ -768,12 +1239,41 @@ function ProductEditor({
           Save product
         </button>
       </div>
+
+      {confirmDelete && (
+        <ConfirmModal
+          title={
+            confirmDelete.kind === 'product'
+              ? `Delete “${name || 'this product'}”?`
+              : `Remove photo ${confirmDelete.index + 1}?`
+          }
+          message={
+            confirmDelete.kind === 'product'
+              ? 'This permanently removes the product from the shop and from homepage sections.'
+              : 'This removes the photo from the product gallery once you save.'
+          }
+          confirmLabel={confirmDelete.kind === 'product' ? 'Delete product' : 'Remove photo'}
+          onConfirm={() => {
+            if (confirmDelete.kind === 'product') {
+              onDelete(initial.id);
+              onBack();
+            } else {
+              setImg((prev) => prev.filter((_, i) => i !== confirmDelete.index));
+            }
+            setConfirmDelete(null);
+          }}
+          onCancel={() => setConfirmDelete(null)}
+        />
+      )}
     </div>
   );
 }
 
 export function AdminPage({
   db,
+  storefrontDraft,
+  storefrontLive,
+  clubs,
   tab,
   onTabChange,
   onLogout,
@@ -782,7 +1282,13 @@ export function AdminPage({
   onApproveUpdate,
   onRejectUpdate,
   onSaveProduct,
+  onDeleteProduct,
   onSaveSettings,
+  onUpdateStorefrontDraft,
+  onPublishStorefront,
+  onDiscardStorefrontDraft,
+  onPreviewStorefront,
+  onSaveClubs,
   onToast,
 }: AdminPageProps) {
   const [editing, setEditing] = useState<{ product: Product; isNew: boolean } | null>(null);
@@ -845,8 +1351,8 @@ export function AdminPage({
       .filter(({ order }) => {
         if (orderStatusFilter !== 'All' && order.status !== orderStatusFilter) return false;
         if (!q) return true;
-        const itemNames = (order.items || [])
-          .map((c) => db.p.find((p) => p.id === c.id)?.n || '')
+        const itemNames = resolveOrderDisplayItems(order, db.p)
+          .map((r) => r.label)
           .join(' ');
         const hay = `${order.no} ${order.customerName || ''} ${order.destination || ''} ${itemNames} ${order.text}`.toLowerCase();
         return hay.includes(q);
@@ -922,6 +1428,22 @@ export function AdminPage({
       </div>
 
       <div>
+        {/* STOREFRONT — Shopify/WordPress-style page, section, carousel & club control */}
+        {tab === 'Storefront' && (
+          <AdminStorefront
+            draft={storefrontDraft}
+            live={storefrontLive}
+            products={db.p}
+            clubs={clubs}
+            onUpdateDraft={onUpdateStorefrontDraft}
+            onPublish={onPublishStorefront}
+            onDiscardDraft={onDiscardStorefrontDraft}
+            onPreview={onPreviewStorefront}
+            onSaveClubs={onSaveClubs}
+            onToast={onToast}
+          />
+        )}
+
         {/* ORDERS — Catalog-style grid showing ordered jerseys, click to open details modal */}
         {tab === 'Orders' && (
           <>
@@ -979,30 +1501,35 @@ export function AdminPage({
                 <p className="mb-4 text-center text-[13px] text-mut">
                   {filteredOrders.length} order{filteredOrders.length > 1 ? 's' : ''}
                 </p>
-                <div className="grid grid-cols-[repeat(auto-fill,minmax(210px,1fr))] gap-x-[18px] gap-y-6 max-[480px]:grid-cols-2">
+                <div className="grid grid-cols-2 gap-x-3 gap-y-4 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 sm:gap-x-[18px] sm:gap-y-6">
                   {filteredOrders.map(({ order, idx }) => {
-                    const items = order.items || [];
-                    const firstProd = items[0]
-                      ? db.p.find((p) => p.id === items[0].id)
-                      : undefined;
-                    const jerseyTitle = firstProd
-                      ? items.length > 1
-                        ? `${firstProd.n} +${items.length - 1} more`
-                        : firstProd.n
+                    const resolved = resolveOrderDisplayItems(order, db.p);
+                    const items = resolved.map((r) => r.line);
+                    const firstLabel = resolved[0]?.label;
+                    const jerseyTitle = firstLabel
+                      ? resolved.length > 1
+                        ? `${firstLabel} +${resolved.length - 1} more`
+                        : firstLabel
                       : order.no || 'Order';
                     const totalQty = items.reduce((a, c) => a + c.qty, 0);
+                    const sizeSummary = resolved.length === 1
+                      ? `Size ${resolved[0].line.size}${resolved[0].line.x ? ` · ${resolved[0].line.x}` : ''}`
+                      : resolved
+                          .slice(0, 2)
+                          .map((r) => `${r.line.size}×${r.line.qty}`)
+                          .join(', ') + (resolved.length > 2 ? '…' : '');
 
                     return (
                       <button
                         key={order.no || idx}
                         type="button"
                         onClick={() => setSelectedOrderIdx(idx)}
-                        className="group flex flex-col rounded-[14px] border border-line bg-white p-2.5 text-left transition-all duration-200 hover:-translate-y-1 hover:border-ink hover:shadow-[0_12px_24px_rgba(28,33,30,0.1)]"
+                        className="group flex h-full min-w-0 flex-col rounded-[14px] border border-line bg-white p-2 text-left transition-all duration-200 hover:-translate-y-1 hover:border-ink hover:shadow-[0_12px_24px_rgba(28,33,30,0.1)] sm:p-2.5"
                       >
                         <div className="relative w-full">
-                          <OrderJerseyCollage items={items} products={db.p} />
+                          <OrderJerseyCollage items={items} products={db.p} eager />
                           <span
-                            className={`absolute left-2 top-2 z-[2] rounded-full px-2.5 py-[3px] text-[10px] font-bold uppercase tracking-[0.04em] shadow-sm ${statusBadgeClass(
+                            className={`absolute left-2 top-2 z-[2] rounded-full px-2 py-[3px] text-[10px] font-bold uppercase tracking-[0.04em] shadow-sm sm:px-2.5 ${statusBadgeClass(
                               order.status
                             )}`}
                           >
@@ -1014,14 +1541,19 @@ export function AdminPage({
                             </span>
                           )}
                         </div>
-                        <div className="mt-2.5 flex w-full flex-1 flex-col px-0.5">
-                          <span className="text-[11px] font-semibold uppercase tracking-[0.04em] text-mut">
+                        <div className="mt-2.5 flex w-full min-w-0 flex-1 flex-col px-0.5">
+                          <span className="truncate text-[10.5px] font-semibold uppercase tracking-[0.04em] text-mut sm:text-[11px]">
                             {order.no}
                             {order.customerName ? ` · ${order.customerName}` : ''}
                           </span>
-                          <b className="mt-0.5 block truncate text-[14.5px] font-semibold text-ink">
+                          <b className="mt-0.5 line-clamp-2 break-words text-[13.5px] font-semibold leading-snug text-ink sm:text-[14.5px]">
                             {jerseyTitle}
                           </b>
+                          {sizeSummary && (
+                            <span className="mt-0.5 truncate text-[11.5px] text-mut">
+                              {sizeSummary}
+                            </span>
+                          )}
                           {(order.sentToLagosAt || order.sentToPhAt) && (
                             <div className="mt-1 flex flex-wrap gap-1">
                               {order.sentToLagosAt && (
@@ -1036,11 +1568,11 @@ export function AdminPage({
                               )}
                             </div>
                           )}
-                          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[13px]">
+                          <div className="mt-auto flex items-center justify-between gap-2 pt-2 text-[12.5px] sm:text-[13px]">
                             <span className="font-semibold text-accent">
                               {order.total != null ? money(order.total) : 'View'}
                             </span>
-                            <span className="text-[12px] text-mut">
+                            <span className="whitespace-nowrap text-[11.5px] text-mut sm:text-[12px]">
                               {totalQty ? `${totalQty} item${totalQty > 1 ? 's' : ''}` : 'Details →'}
                             </span>
                           </div>
@@ -1084,7 +1616,7 @@ export function AdminPage({
                         </span>
                       </div>
                       <p className="text-mut">From supplier · {ago(u.at)}</p>
-                      <div className="my-3 grid grid-cols-5 gap-2">
+                      <div className="my-3 grid grid-cols-4 gap-2 sm:grid-cols-7">
                         {SZ.map((z) => (
                           <div key={z} className="rounded-[10px] bg-bg px-1 py-2 text-center">
                             <span className="block text-[12px] text-mut">{z}</span>
@@ -1336,8 +1868,11 @@ export function AdminPage({
             <ProductEditor
               initial={editing.product}
               isNew={editing.isNew}
+              sections={storefrontDraft.sections}
+              clubs={clubs}
               onBack={() => setEditing(null)}
               onSave={onSaveProduct}
+              onDelete={onDeleteProduct}
               onToast={onToast}
             />
           ) : (
@@ -1393,6 +1928,7 @@ export function AdminPage({
           orderIndex={selectedOrderIdx}
           products={db.p}
           settings={db.s}
+          sections={storefrontLive.sections}
           onStatusChange={onOrderStatus}
           onMarkSupplierSent={onMarkSupplierSent}
           onGoSettings={() => {

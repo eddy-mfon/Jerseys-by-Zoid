@@ -6,6 +6,10 @@ import type { Product } from '../types';
 interface ProductRailProps {
   items: Product[];
   title: string;
+  subtitle?: string;
+  id?: string;
+  sectionId?: string;
+  sectionPrices?: Record<number, number>;
   showAll?: boolean;
   onGoCatalog?: () => void;
   wish: Set<number>;
@@ -15,6 +19,10 @@ interface ProductRailProps {
 export function ProductRail({
   items,
   title,
+  subtitle,
+  id,
+  sectionId,
+  sectionPrices,
   showAll = false,
   onGoCatalog,
   wish,
@@ -29,15 +37,20 @@ export function ProductRail({
   };
 
   return (
-    <>
-      <div className="mb-[22px] mt-[10px] flex items-center justify-between">
-        <h2 className="m-0 text-[clamp(22px,4vw,30px)] font-medium tracking-[-0.02em]">
-          <i className="mr-[6px] not-italic text-accent">/</i> {title}
-        </h2>
-        <div className="flex items-center gap-2">
+    <section id={id} className="mb-11 scroll-mt-28">
+      <div className="mb-[14px] mt-[8px] flex items-end justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="m-0 text-[clamp(21px,3.8vw,28px)] font-medium leading-[1.2] tracking-[-0.02em]">
+            <i className="mr-[6px] not-italic text-accent">/</i> {title}
+          </h2>
+          {subtitle && (
+            <p className="mt-1 text-[13.5px] text-mut">{subtitle}</p>
+          )}
+        </div>
+        <div className="flex flex-none items-center gap-2">
           {showAll && (
             <a
-              className="mr-[14px] text-[13px] text-ink no-underline"
+              className="mr-[10px] text-[13px] text-ink no-underline"
               href="#catalog"
               onClick={(e) => {
                 if (onGoCatalog) {
@@ -53,7 +66,7 @@ export function ProductRail({
             type="button"
             className="grid min-h-[38px] w-[38px] place-items-center rounded-full p-0"
             onClick={() => scrollBy(-1)}
-            aria-label="Previous"
+            aria-label={`Previous in ${title}`}
           >
             <Icon name="l" size={16} />
           </button>
@@ -61,7 +74,7 @@ export function ProductRail({
             type="button"
             className="grid min-h-[38px] w-[38px] place-items-center rounded-full p-0"
             onClick={() => scrollBy(1)}
-            aria-label="Next"
+            aria-label={`Next in ${title}`}
           >
             <Icon name="r" size={16} />
           </button>
@@ -69,14 +82,20 @@ export function ProductRail({
       </div>
       <div
         ref={railRef}
-        className="no-scrollbar mb-[56px] flex snap-x snap-mandatory gap-[18px] overflow-x-auto pb-[6px]"
+        className="no-scrollbar flex snap-x snap-mandatory gap-4 overflow-x-auto pb-2"
       >
         {items.map((p) => (
-          <div key={p.id} className="flex-[0_0_min(46%,210px)] snap-start">
-            <ProductCard product={p} liked={wish.has(p.id)} onToggleWish={onToggleWish} />
+          <div key={p.id} className="w-[min(44vw,200px)] flex-none snap-start">
+            <ProductCard
+              product={p}
+              liked={wish.has(p.id)}
+              onToggleWish={onToggleWish}
+              sectionId={sectionId}
+              offerPrice={sectionPrices?.[p.id]}
+            />
           </div>
         ))}
       </div>
-    </>
+    </section>
   );
 }

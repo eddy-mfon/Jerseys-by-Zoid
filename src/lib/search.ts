@@ -1,6 +1,6 @@
 import { ALIAS, KNOWN } from '../data/catalog';
 import { isPre, makeProduct, ok } from './format';
-import type { Product, SearchResult } from '../types';
+import type { KnownClub, Product, SearchResult } from '../types';
 
 export const norm = (s: string): string =>
   String(s || '')
@@ -13,13 +13,13 @@ export const norm = (s: string): string =>
 
 export const core = (n: string): string =>
   norm(n)
-    .replace(/\b(home|away|third|jerseys?|kits?|shirts?)\b/g, '')
+    .replace(/\b(home|away|third|retro|classic|jerseys?|kits?|shirts?)\b/g, '')
     .replace(/\b\d{2,4}\b/g, '')
     .replace(/\s+/g, ' ')
     .trim();
 
 export const clubOf = (n: string): string =>
-  String(n).replace(/\s*\b(home|away|third)\b.*$/i, '').trim() || String(n);
+  String(n).replace(/\s*\b(home|away|third|retro|classic)\b.*$/i, '').trim() || String(n);
 
 export const clean = (s: string): string =>
   String(s || '')
@@ -54,7 +54,9 @@ export const tw = (t: string, w: string): number | null => {
   const L = t.length;
   if (L < 3) return null;
   if (L >= 5 && w.includes(t)) return 3;
-  const mx = L <= 6 ? 1 : L <= 9 ? 2 : 3;
+  // Tight typo tolerance so made-up words like "Head" never fuzzy-match unrelated clubs
+  const mx = L <= 4 ? 0 : L <= 6 ? 1 : L <= 9 ? 2 : 3;
+  if (mx === 0) return null;
   const d = Math.min(lev(t, w), lev(t, w.slice(0, L)) + 0.5);
   return d <= mx ? 4 + d : null;
 };
@@ -95,8 +97,47 @@ export const score = (t: string, name: string, lg2: string): number | null => {
   return null;
 };
 
-export const leagueOf = (c: string): string =>
-  KNOWN.find((k) => core(k[0]) === core(c))?.[1] ?? 'Other';
+/** Combines the editable admin club list with clubs/national teams already present in the catalog. */
+export function getAllowedClubs(products: Product[], clubs?: KnownClub[]): KnownClub[] {
+  const map = new Map<string, KnownClub>();
+  const list = clubs && clubs.length ? clubs : KNOWN;
+  for (const [club, league] of list) {
+    const key = core(club);
+    if (key && !map.has(key)) map.set(key, [club, league]);
+  }
+  for (const p of products) {
+    if (!p.pub) continue;
+    const c = (p.club || '').trim() || (p.cat === 'Jerseys' ? clubOf(p.n) : '');
+    const key = core(c);
+    if (key && !map.has(key)) map.set(key, [c, p.league || 'Other']);
+  }
+  return [...map.values()];
+}
+
+export const leagueOf = (c: string, clubs?: KnownClub[]): string => {
+  const list = clubs && clubs.length ? clubs : KNOWN;
+  return list.find((k) => core(k[0]) === core(c))?.[1] ?? 'Other';
+};
+
+/** Strict check used by both search and pre-order route/form: only real/allowed clubs or catalog clubs pass. */
+export function matchAllowedClub(
+  rawClub: string,
+  products: Product[],
+  clubs?: KnownClub[]
+): KnownClub | null {
+  const key = core(rawClub);
+  if (!key) return null;
+  const allowed = getAllowedClubs(products, clubs);
+  const exact = allowed.find(([name]) => core(name) === key || norm(name) === norm(rawClub));
+  if (exact) return exact;
+  // Also allow known alias exact match (e.g. "barca" -> Barcelona, "psg" -> Paris Saint-Germain)
+  const expanded = norm(rawClub)
+    .split(' ')
+    .map((x) => ALIAS[x] || x)
+    .join(' ');
+  const expKey = core(expanded);
+  return allowed.find(([name]) => core(name) === expKey) || null;
+}
 
 export const mkv = (club: string, lg2?: string): Product => ({
   ...makeProduct(
@@ -106,28 +147,36 @@ export const mkv = (club: string, lg2?: string): Product => ({
     Date.now() + Math.floor(Math.random() * 999),
     lg2 || 'Other'
   ),
+  club,
   pre: true,
   v: 1,
   feat: false,
   stock: false,
   pub: true,
+  allowCustom: false,
   ls: '',
   ps: '',
   href: '#pre-' + encodeURIComponent(club),
 });
 
-export function findProducts(products: Product[], qs: string, lgF = ''): SearchResult {
+export function findProducts(
+  products: Product[],
+  qs: string,
+  lgF = '',
+  clubs?: KnownClub[]
+): SearchResult {
   const t = norm(qs);
   if (!t) return { have: [], pre: [] };
   const have: Array<[number, Product]> = [];
   const pre: Array<[number, Product]> = [];
   const seen = new Set<string>();
+  const allowedClubs = clubs && clubs.length ? clubs : KNOWN;
 
   products
     .filter((p) => ok(p) && (!lgF || p.league === lgF))
     .forEach((p) => {
       seen.add(core(p.n));
-      const s = score(t, p.n, p.league);
+      const s = score(t, p.club ? `${p.n} ${p.club}` : p.n, p.league);
       if (s != null) have.push([s, p]);
     });
 
@@ -136,20 +185,18 @@ export function findProducts(products: Product[], qs: string, lgF = ''): SearchR
   const cand: Array<{ n: string; l: string; product?: Product }> = [
     ...products
       .filter((p) => p.cat !== 'Zoid Specials' && p.pub && isPre(p))
-      .map((p) => ({ n: clubOf(p.n), l: p.league, product: p })),
-    ...KNOWN.map(([n, l]) => ({ n, l })),
+      .map((p) => ({ n: p.club || clubOf(p.n), l: p.league, product: p })),
+    ...allowedClubs.map(([n, l]) => ({ n, l })),
   ];
 
   cand.forEach((c) => {
     const k = core(c.n);
-    if (seen.has(k)) return;
+    if (!k || seen.has(k)) return;
     seen.add(k);
     if (lgF && c.l !== lgF) return;
     const s = score(t, c.product ? c.product.n : c.n, c.l);
     if (s != null) {
-      if (c.product && (c.product.img?.[0] || c.product.img?.[1])) {
-        pre.push([s, { ...c.product, pre: true, href: `#p${c.product.id}` }]);
-      } else if (c.product) {
+      if (c.product) {
         pre.push([s, { ...c.product, pre: true, href: `#p${c.product.id}` }]);
       } else {
         pre.push([s, mkv(c.n, c.l)]);
@@ -160,27 +207,27 @@ export function findProducts(products: Product[], qs: string, lgF = ''): SearchR
   const srt = (a: Array<[number, Product]>): Product[] =>
     a.sort((x, y) => x[0] - y[0] || x[1].n.localeCompare(y[1].n)).map((x) => x[1]);
 
-  const out: SearchResult = {
+  // Never fabricate a pre-order item for unknown/made-up club names (e.g. "Head FC")
+  return {
     have: srt(have).slice(0, 24),
     pre: srt(pre).slice(0, 8),
   };
-
-  const cn = clean(qs);
-  if (!lgF && cn.length >= 3 && core(cn) && !out.have.length && !out.pre.length) {
-    const v = mkv(titleCase(cn), 'Other');
-    v.cust = 1;
-    out.pre.push(v);
-  }
-  return out;
 }
 
-export function resolvePreProduct(products: Product[], rawClub: string): Product | null {
+export function resolvePreProduct(
+  products: Product[],
+  rawClub: string,
+  clubs?: KnownClub[]
+): Product | null {
   const club = clean(rawClub);
   if (!club) return null;
-  const ex = products.find((x) => x.cat !== 'Zoid Specials' && x.pub && core(x.n) === core(club));
+  const ex = products.find(
+    (x) => x.cat !== 'Zoid Specials' && x.pub && (core(x.n) === core(club) || (x.club && core(x.club) === core(club)))
+  );
   if (ex) return ex;
-  const matched = KNOWN.find((k) => core(k[0]) === core(club))?.[0] || titleCase(club);
-  return mkv(matched, leagueOf(club));
+  const matched = matchAllowedClub(club, products, clubs);
+  if (!matched) return null;
+  return mkv(matched[0], matched[1]);
 }
 
 export function splitHighlightParts(

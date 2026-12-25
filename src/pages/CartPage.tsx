@@ -18,8 +18,8 @@ import {
 } from '../lib/delivery';
 import { money, sizes } from '../lib/format';
 import {
+  buildWhatsAppUrl,
   cleanWaPhone,
-  dataUrlToPngFile,
   downloadPngDataUrl,
   generateOrderNumber,
 } from '../lib/order';
@@ -29,8 +29,16 @@ import {
   linePrice,
   lineProductTotal,
   lineText,
+  unitPriceForLine,
 } from '../lib/pricing';
-import type { CartLine, CheckoutDraft, DeliveryMode, Product, Settings } from '../types';
+import type {
+  CartLine,
+  CheckoutDraft,
+  DeliveryMode,
+  Product,
+  Settings,
+  StorefrontSection,
+} from '../types';
 
 export interface PlacedOrder {
   no: string;
@@ -48,6 +56,7 @@ interface CartPageProps {
   cart: CartLine[];
   products: Product[];
   settings: Settings;
+  sections?: StorefrontSection[];
   draft: CheckoutDraft;
   onDraftChange: (next: CheckoutDraft) => void;
   onUpdateQty: (idx: number, delta: number) => void;
@@ -63,31 +72,32 @@ function DeliveryCardView({
   order,
   products,
   settings,
+  sections,
   onToast,
 }: {
   order: PlacedOrder;
   products: Product[];
   settings: Settings;
+  sections?: StorefrontSection[];
   onToast: (msg: string) => void;
 }) {
   const { no, snap, d, productTotal, customTotal, fee, total, text } = order;
   const num = cleanWaPhone(settings.phone);
   const isPreOrder = snap.some((c) => Boolean(c.pre));
   const waMessage = `Hi zoid, I'd like to place this ${isPreOrder ? 'pre-order' : 'order'}:\n\n${text}`;
-  const waUrl = `https://wa.me/${num}?text=${encodeURIComponent(waMessage)}`;
+  // Direct wa.me link (never navigator.share) so phones, tablets & desktops open WhatsApp or WhatsApp Web directly.
+  const waUrl = buildWhatsAppUrl(settings.phone, waMessage);
   const [cardUrl, setCardUrl] = useState('');
-  const [cardFile, setCardFile] = useState<File | null>(null);
   const [showModal, setShowModal] = useState(false);
 
   const getP = (c: CartLine) => products.find((p) => p.id === c.id)!;
 
   useEffect(() => {
     let active = true;
-    generateCardImg(no, snap, d, fee, total, products, settings)
+    generateCardImg(no, snap, d, fee, total, products, settings, sections)
       .then((u) => {
         if (!active) return;
         setCardUrl(u);
-        setCardFile(dataUrlToPngFile(u, `zoid-delivery-card-${no}.png`));
       })
       .catch(() => {
         // ignore canvas error
@@ -95,7 +105,7 @@ function DeliveryCardView({
     return () => {
       active = false;
     };
-  }, [no, snap, d, fee, total, products, settings]);
+  }, [no, snap, d, fee, total, products, settings, sections]);
 
   const downloadDataUrl = (u: string) => {
     downloadPngDataUrl(u, `zoid-delivery-card-${no}.png`);
@@ -103,9 +113,8 @@ function DeliveryCardView({
 
   const ensureImg = async () => {
     if (cardUrl) return cardUrl;
-    const u = await generateCardImg(no, snap, d, fee, total, products, settings);
+    const u = await generateCardImg(no, snap, d, fee, total, products, settings, sections);
     setCardUrl(u);
-    setCardFile(dataUrlToPngFile(u, `zoid-delivery-card-${no}.png`));
     return u;
   };
 
@@ -115,42 +124,6 @@ function DeliveryCardView({
     } catch {
       onToast('Could not create the card image.');
     }
-  };
-
-  const navWithShare = navigator as Navigator & {
-    canShare?: (data: ShareData) => boolean;
-  };
-  const canShareFile = Boolean(
-    cardFile && typeof navWithShare.canShare === 'function' && navWithShare.canShare({ files: [cardFile] })
-  );
-
-  const fallbackShare = () => {
-    window.open(waUrl, '_blank', 'noopener');
-    if (cardUrl) downloadDataUrl(cardUrl);
-    setShowModal(true);
-  };
-
-  const handleWhatsApp = () => {
-    // Share the delivery card PNG together with the order text on WhatsApp.
-    const fileToShare = cardFile || (cardUrl ? dataUrlToPngFile(cardUrl, `zoid-delivery-card-${no}.png`) : null);
-    const canShare = Boolean(
-      fileToShare &&
-        typeof navWithShare.canShare === 'function' &&
-        navWithShare.canShare({ files: [fileToShare] })
-    );
-    if (fileToShare && canShare) {
-      navigator
-        .share({
-          files: [fileToShare],
-          text: waMessage,
-        })
-        .catch((e: unknown) => {
-          const err = e as { name?: string };
-          if (!err || err.name !== 'AbortError') fallbackShare();
-        });
-      return;
-    }
-    fallbackShare();
   };
 
   const k = Math.min(snap.length, 4);
@@ -228,7 +201,8 @@ function DeliveryCardView({
           <ul className="mb-2 grid list-none gap-3 border-y-2 border-dashed border-line px-0 py-3">
             {snap.map((c, i) => {
               const p = getP(c);
-              const prodAmt = lineProductTotal(c, products);
+              const unitAmt = unitPriceForLine(c, products, sections);
+              const prodAmt = lineProductTotal(c, products, sections);
               const custEach = cfee(c, settings);
               const custAmt = c.qty * custEach;
               return (
@@ -241,11 +215,16 @@ function DeliveryCardView({
                           Pre-order
                         </span>
                       )}
+                      {c.sectionTitle && unitAmt !== p.price && (
+                        <span className="ml-2 inline-block rounded-full bg-pill px-2 py-[1px] align-middle text-[10px] font-semibold text-accent">
+                          {c.sectionTitle} offer
+                        </span>
+                      )}
                     </span>
                     <b className="whitespace-nowrap font-semibold text-ink">{money(prodAmt)}</b>
                   </div>
                   <small className="block break-words text-mut">
-                    Size {c.size} · {money(p.price)} each
+                    Size {c.size} · {money(unitAmt)} each
                   </small>
                   {c.x && (
                     <div className="mt-1 flex items-start justify-between gap-3 text-[13px]">
@@ -287,13 +266,18 @@ function DeliveryCardView({
 
       <hr className="my-[26px] border-0 border-t-2 border-dashed border-[#9f9a8c]" />
       <div className="mt-0 flex flex-wrap items-center justify-center gap-[10px]">
-        <button type="button" className="wab" onClick={handleWhatsApp}>
+        <a
+          href={waUrl}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="wab no-underline"
+        >
           <Icon name="wa" size={24} />
-          <span>Continue purchase on WhatsApp</span>
+          <span>Continue to WhatsApp</span>
           <span className="arr">
             <Icon name="r" size={18} />
           </span>
-        </button>
+        </a>
         <button
           type="button"
           onClick={handleDownload}
@@ -302,18 +286,10 @@ function DeliveryCardView({
           <Icon name="dn" size={18} /> Download delivery card
         </button>
       </div>
-      <p className="mt-[14px] text-[13px] text-mut">
-        On a phone, pick WhatsApp in the share sheet and your delivery card attaches right with your
-        order text. On a computer it downloads so you can attach it in chat.{' '}
-        <a
-          href={waUrl}
-          target="_blank"
-          rel="noopener noreferrer"
-          className="font-semibold text-ink underline hover:text-accent"
-        >
-          Open WhatsApp directly (text only)
-        </a>
-        .
+      <p className="mx-auto mt-[14px] max-w-[44em] text-[13px] text-mut">
+        Tapping <b>Continue to WhatsApp</b> opens WhatsApp directly with your full order details
+        pre-filled (or lets you install WhatsApp or use WhatsApp Web if not installed). You can also
+        download your delivery card image above to attach in chat.
       </p>
 
       {showModal && (
@@ -332,16 +308,14 @@ function DeliveryCardView({
             >
               <Icon name="x" size={16} />
             </button>
-            <h2 className="mb-2 mt-0 text-[16px] font-semibold">Attach your delivery card</h2>
+            <h2 className="mb-2 mt-0 text-[16px] font-semibold">Your delivery card</h2>
             <p className="text-mut">
-              We opened WhatsApp with your order details
-              {cardUrl ? ' and saved your delivery card to this device' : ''}. In the chat, tap the
-              attach button and pick the card image, or send it to <b>+{num}</b>.
+              Open WhatsApp with your order details to message <b>+{num}</b>.
             </p>
             <a
               href={waUrl}
               target="_blank"
-              rel="noopener"
+              rel="noopener noreferrer"
               className="mt-4 inline-flex min-h-[54px] w-full items-center justify-center gap-2 rounded-[10px] border border-ink bg-ink text-[16px] font-medium text-white no-underline hover:bg-black"
             >
               <Icon name="wa" size={20} /> Open WhatsApp chat
@@ -358,20 +332,8 @@ function DeliveryCardView({
                   onClick={() => downloadDataUrl(cardUrl)}
                   className="mt-4 inline-flex min-h-[54px] w-full items-center justify-center gap-2 border-ink bg-ink text-[16px] font-medium text-white hover:bg-black"
                 >
-                  <Icon name="dn" size={18} /> Download delivery card again
+                  <Icon name="dn" size={18} /> Download delivery card
                 </button>
-                {canShareFile && (
-                  <button
-                    type="button"
-                    onClick={handleWhatsApp}
-                    className="mt-2 inline-flex min-h-[48px] w-full items-center justify-center gap-2 rounded-[10px] border border-line bg-white text-[14px] font-medium text-ink"
-                  >
-                    Share card + order text
-                  </button>
-                )}
-                <p className="px-[18px] pb-0 pt-[10px] text-center text-mut">
-                  Can&apos;t download? Press and hold the card, then save the image.
-                </p>
               </>
             )}
           </div>
@@ -385,6 +347,7 @@ export function CartPage({
   cart,
   products,
   settings,
+  sections,
   draft,
   onDraftChange,
   onUpdateQty,
@@ -411,6 +374,7 @@ export function CartPage({
         order={placed}
         products={products}
         settings={settings}
+        sections={sections}
         onToast={onToast}
       />
     );
@@ -447,7 +411,7 @@ export function CartPage({
       : { fee: 0, basis: 'fallback' as const, distanceKm: null };
 
   const fee = feeResult.fee;
-  const totals = calculateOrderTotals(visibleCart, products, settings, fee);
+  const totals = calculateOrderTotals(visibleCart, products, settings, fee, sections);
   const zone = draft.st ? stZ(draft.st) : null;
   const destPreview =
     draft.opt && draft.opt !== 'enq' ? destOf({ ...draft, m: draft.opt }) : draft.st || '';
@@ -474,9 +438,9 @@ export function CartPage({
 
     if (draft.opt === 'enq') {
       const msg = `Hi zoid, I would like to ask about delivery to ${draft.st}.\n\nMy order:\n${visibleCart
-        .map((c) => lineText(c, products, settings))
+        .map((c) => lineText(c, products, settings, sections))
         .join('\n')}`;
-      window.open(`https://wa.me/${settings.phone}?text=${encodeURIComponent(msg)}`, '_blank', 'noopener');
+      window.open(buildWhatsAppUrl(settings.phone, msg), '_blank', 'noopener,noreferrer');
       return;
     }
 
@@ -508,7 +472,7 @@ export function CartPage({
     );
     if (badc) {
       setUnavailError(
-        `${lineText(badc, products, settings)} is not available in ${draft.st}. Remove it to continue.`
+        `${lineText(badc, products, settings, sections)} is not available in ${draft.st}. Remove it to continue.`
       );
       window.scrollTo(0, 0);
       return;
@@ -529,14 +493,14 @@ export function CartPage({
       university: draft.un,
       address: draft.dt === 'addr' ? draft.ad : undefined,
     });
-    const finalTotals = calculateOrderTotals(visibleCart, products, settings, finalCalc.fee);
+    const finalTotals = calculateOrderTotals(visibleCart, products, settings, finalCalc.fee, sections);
     const no = generateOrderNumber();
 
     const hasPreOrder = visibleCart.some((c) => Boolean(c.pre));
     const linesSummary = [
       `zoid order ${no}${hasPreOrder ? ' [PRE-ORDER]' : ''}`,
       '',
-      ...visibleCart.map((c) => lineText(c, products, settings)),
+      ...visibleCart.map((c) => lineText(c, products, settings, sections)),
       '',
       `Name: ${d.n}`,
       `Phone: ${d.ph}`,
@@ -922,7 +886,7 @@ export function CartPage({
                 </div>
                 <div className="grid justify-items-end gap-[10px]">
                   <b className="whitespace-nowrap text-[17px] max-[420px]:text-[15px]">
-                    {money(linePrice(c, products, settings))}
+                    {money(linePrice(c, products, settings, sections))}
                   </b>
                   <button
                     type="button"
@@ -1136,7 +1100,7 @@ export function CartPage({
                     </small>
                   </span>
                   <b className="whitespace-nowrap font-medium">
-                    {money(linePrice(c, products, settings))}
+                    {money(linePrice(c, products, settings, sections))}
                   </b>
                 </div>
               );

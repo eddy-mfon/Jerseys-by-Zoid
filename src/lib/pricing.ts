@@ -1,5 +1,6 @@
 import { money } from './format';
-import type { CartLine, Product, Settings } from '../types';
+import { resolveCartLineUnitPrice } from './storefront';
+import type { CartLine, Product, Settings, StorefrontSection } from '../types';
 
 export const feeFor = (a: string, b: string, s: Settings): number =>
   !a && !b ? 0 : a && !b ? +s.cn || 0 : +s.cb || 0;
@@ -16,16 +17,27 @@ export const cfee = (c: CartLine, s: Settings): number => {
   return feeFor(a, b, s);
 };
 
-export const lineProductTotal = (c: CartLine, products: Product[]): number => {
-  const p = products.find((x) => x.id === c.id);
-  return c.qty * (p ? p.price : 0);
-};
+export const unitPriceForLine = (
+  c: CartLine,
+  products: Product[],
+  sections?: StorefrontSection[]
+): number => resolveCartLineUnitPrice(c, products, sections);
+
+export const lineProductTotal = (
+  c: CartLine,
+  products: Product[],
+  sections?: StorefrontSection[]
+): number => c.qty * unitPriceForLine(c, products, sections);
 
 export const lineCustomTotal = (c: CartLine, s: Settings): number =>
   c.qty * cfee(c, s);
 
-export const linePrice = (c: CartLine, products: Product[], s: Settings): number =>
-  lineProductTotal(c, products) + lineCustomTotal(c, s);
+export const linePrice = (
+  c: CartLine,
+  products: Product[],
+  s: Settings,
+  sections?: StorefrontSection[]
+): number => lineProductTotal(c, products, sections) + lineCustomTotal(c, s);
 
 export interface OrderTotals {
   productTotal: number;
@@ -39,9 +51,10 @@ export const calculateOrderTotals = (
   items: CartLine[],
   products: Product[],
   s: Settings,
-  deliveryFee: number
+  deliveryFee: number,
+  sections?: StorefrontSection[]
 ): OrderTotals => {
-  const productTotal = items.reduce((acc, c) => acc + lineProductTotal(c, products), 0);
+  const productTotal = items.reduce((acc, c) => acc + lineProductTotal(c, products, sections), 0);
   const customTotal = items.reduce((acc, c) => acc + lineCustomTotal(c, s), 0);
   const fee = Number(deliveryFee) || 0;
   return {
@@ -52,12 +65,24 @@ export const calculateOrderTotals = (
   };
 };
 
-export const lineText = (c: CartLine, products: Product[], s: Settings): string => {
+export const lineText = (
+  c: CartLine,
+  products: Product[],
+  s: Settings,
+  sections?: StorefrontSection[]
+): string => {
   const p = products.find((x) => x.id === c.id);
   const name = p ? p.n : 'Jersey';
-  const unitPrice = p ? p.price : 0;
+  const unitPrice = unitPriceForLine(c, products, sections);
   const custEach = cfee(c, s);
-  return `${c.qty} × ${name}${c.pre ? ' [PRE-ORDER]' : ''}, size ${c.size} (${money(unitPrice)} each)${
+  const offerNote =
+    c.sectionTitle && p && unitPrice !== p.price ? ` [${c.sectionTitle} offer]` : '';
+  const imgNote = c.customImgUrl
+    ? `\n  Reference image: ${c.customImgUrl}`
+    : c.customImg
+      ? `\n  Reference image: attached with order (awaiting backend file hosting link)`
+      : '';
+  return `${c.qty} × ${name}${c.pre ? ' [PRE-ORDER]' : ''}${offerNote}, size ${c.size} (${money(unitPrice)} each)${
     c.x ? `, custom: ${c.x} (+${money(custEach)} each)` : ''
-  }`;
+  }${imgNote}`;
 };

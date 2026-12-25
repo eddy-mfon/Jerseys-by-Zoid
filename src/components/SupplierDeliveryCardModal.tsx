@@ -12,8 +12,8 @@ import { ago, imgSrc } from '../lib/format';
 import { kit } from '../lib/kits';
 import {
   buildSupplierWhatsAppText,
+  buildWhatsAppUrl,
   cleanWaPhone,
-  dataUrlToPngFile,
   downloadPngDataUrl,
 } from '../lib/order';
 import { nn } from '../lib/pricing';
@@ -33,17 +33,22 @@ export function CartLineJerseyPreview({
   line,
   product,
   className = '',
+  eager = false,
   children,
 }: {
   line: CartLine;
   product?: Product;
   className?: string;
+  eager?: boolean;
   children?: React.ReactNode;
 }) {
   const [nm, num] = nn(line);
   const custom = Boolean(line.x);
-  const imgIndex = custom ? 1 : 0;
-  const siteUrl = product ? imgSrc(product, imgIndex) : '';
+  const backUrl = product ? imgSrc(product, 1) : '';
+  const frontUrl = product ? imgSrc(product, 0) : '';
+  const imgIndex = custom && backUrl ? 1 : 0;
+  const siteUrl = custom && backUrl ? backUrl : frontUrl;
+  const canOverlayBackPrint = custom && (Boolean(line.customImg) || Boolean(backUrl));
   const hasUpload = Boolean(line.customImg);
   const useSilhouette = !hasUpload && !siteUrl && custom;
   const printKit = product ? kit(product) : { c: '#ffffff', f: 'Oswald', l: 'club style' };
@@ -51,11 +56,11 @@ export function CartLineJerseyPreview({
   if (hasUpload) {
     return (
       <div
-        className={`relative grid place-items-center overflow-hidden rounded-[10px] bg-card p-1 ${className}`}
+        className={`relative grid min-h-0 min-w-0 place-items-center overflow-hidden rounded-[10px] bg-card p-1 ${className}`}
       >
         <img
           src={line.customImg}
-          alt={product?.n || `Jersey #${line.id}`}
+          alt={product?.n || line.name || `Jersey #${line.id}`}
           className="h-full w-full object-contain"
         />
         {custom && (
@@ -75,7 +80,7 @@ export function CartLineJerseyPreview({
   if (useSilhouette) {
     return (
       <div
-        className={`relative grid place-items-center overflow-hidden rounded-[10px] bg-card p-1 ${className}`}
+        className={`relative grid min-h-0 min-w-0 place-items-center overflow-hidden rounded-[10px] bg-card p-1 ${className}`}
       >
         <JerseySilhouetteSvg />
         <JerseyBackPrint
@@ -92,10 +97,10 @@ export function CartLineJerseyPreview({
 
   if (product) {
     return (
-      <Pic product={product} index={imgIndex} className={className}>
-        {custom && (
+      <Pic product={product} index={imgIndex} eager={eager} className={`min-h-0 min-w-0 ${className}`}>
+        {canOverlayBackPrint && (
           <JerseyBackPrint
-            imageUrl={siteUrl}
+            imageUrl={backUrl}
             name={nm}
             number={num}
             kit={printKit}
@@ -109,9 +114,9 @@ export function CartLineJerseyPreview({
 
   return (
     <div
-      className={`relative grid place-items-center overflow-hidden rounded-[10px] bg-card text-[11px] text-mut ${className}`}
+      className={`relative grid min-h-0 min-w-0 place-items-center overflow-hidden rounded-[10px] bg-card px-2 text-center text-[11px] font-medium text-mut ${className}`}
     >
-      #{line.id}
+      <span className="line-clamp-3">{line.name || `#${line.id}`}</span>
       {children}
     </div>
   );
@@ -122,10 +127,12 @@ export function OrderJerseyCollage({
   items,
   products,
   className = '',
+  eager = false,
 }: {
   items: CartLine[];
   products: Product[];
   className?: string;
+  eager?: boolean;
 }) {
   const safeItems = items.slice(0, 4);
   const extra = items.length - 4;
@@ -134,7 +141,7 @@ export function OrderJerseyCollage({
   if (!k) {
     return (
       <div
-        className={`grid aspect-[1/1.05] place-items-center rounded-[10px] bg-card p-3 text-center text-[12px] text-mut ${className}`}
+        className={`grid aspect-[1/1.05] w-full place-items-center rounded-[10px] bg-card p-3 text-center text-[12px] text-mut ${className}`}
       >
         No preview
       </div>
@@ -149,14 +156,21 @@ export function OrderJerseyCollage({
         : 'grid-cols-2 grid-rows-2';
 
   return (
-    <div className={`grid aspect-[1/1.05] gap-1.5 overflow-hidden rounded-[10px] ${gridCls} ${className}`}>
+    <div
+      className={`grid aspect-[1/1.05] w-full gap-1.5 overflow-hidden rounded-[10px] ${gridCls} ${className}`}
+    >
       {safeItems.map((c, i) => {
-        const p = products.find((x) => x.id === c.id);
+        const p =
+          products.find((x) => x.id === c.id) ||
+          (c.name
+            ? products.find((x) => x.n.toLowerCase() === c.name!.toLowerCase())
+            : undefined);
         return (
           <CartLineJerseyPreview
             key={`${c.id}-${c.size}-${i}`}
             line={c}
             product={p}
+            eager={eager}
             className={`!aspect-auto !h-full !w-full !rounded-[8px] !p-1 ${
               k === 3 && i === 0 ? 'row-span-2' : ''
             }`}
@@ -197,7 +211,6 @@ export function SupplierDeliveryCardContent({
   const items = order.items || [];
   const isPreOrder = Boolean(order.pre) || items.some((c) => Boolean(c.pre));
   const [pngUrl, setPngUrl] = useState('');
-  const [pngFile, setPngFile] = useState<File | null>(null);
 
   const supplierText = useMemo(
     () => buildSupplierWhatsAppText(order, products),
@@ -210,7 +223,6 @@ export function SupplierDeliveryCardContent({
       .then((url) => {
         if (!active) return;
         setPngUrl(url);
-        setPngFile(dataUrlToPngFile(url, `zoid-supplier-card-${order.no}.png`));
       })
       .catch(() => {
         // ignore canvas error
@@ -221,7 +233,7 @@ export function SupplierDeliveryCardContent({
   }, [order.no, items, order.destination, order.mode, products]);
 
   const ensureCard = async () => {
-    if (pngUrl) return { url: pngUrl, file: pngFile || dataUrlToPngFile(pngUrl, `zoid-supplier-card-${order.no}.png`) };
+    if (pngUrl) return pngUrl;
     const url = await generateSupplierCardImg(
       order.no,
       items,
@@ -229,68 +241,24 @@ export function SupplierDeliveryCardContent({
       products,
       order.mode
     );
-    const file = dataUrlToPngFile(url, `zoid-supplier-card-${order.no}.png`);
     setPngUrl(url);
-    setPngFile(file);
-    return { url, file };
+    return url;
   };
 
   const handleDownload = async () => {
     try {
-      const { url } = await ensureCard();
+      const url = await ensureCard();
       downloadPngDataUrl(url, `zoid-supplier-card-${order.no}.png`);
     } catch {
       onToast('Could not create supplier delivery card image.');
     }
   };
 
-  const navWithShare = navigator as Navigator & {
-    canShare?: (data: ShareData) => boolean;
-  };
-  const canShareFile = Boolean(
-    pngFile &&
-      typeof navWithShare.canShare === 'function' &&
-      navWithShare.canShare({ files: [pngFile] })
-  );
-
-  const handleSendToSupplier = (supplier: 'lagos' | 'ph', rawPhone?: string) => {
-    const label = supplier === 'lagos' ? 'Lagos supplier' : 'Port Harcourt supplier';
-    const cleanPhone = cleanWaPhone(rawPhone);
-    const waUrl = cleanPhone
-      ? `https://wa.me/${cleanPhone}?text=${encodeURIComponent(supplierText)}`
-      : `https://wa.me/?text=${encodeURIComponent(supplierText)}`;
-
-    const fallbackOpen = () => {
-      window.open(waUrl, '_blank', 'noopener');
-      if (pngUrl) {
-        downloadPngDataUrl(pngUrl, `zoid-supplier-card-${order.no}.png`);
-      }
-      onToast(
-        cleanPhone
-          ? `Opened ${label} chat and saved card PNG — attach the card image in WhatsApp.`
-          : `Opened WhatsApp and saved card PNG — pick your ${label} and attach the card.`
-      );
-      adminDispatch?.onMarkSent?.(supplier);
-    };
-
-    if (pngFile && canShareFile) {
-      navigator
-        .share({
-          files: [pngFile],
-          text: supplierText,
-        })
-        .then(() => {
-          adminDispatch?.onMarkSent?.(supplier);
-          onToast(`Supplier dispatch card ready for ${label}.`);
-        })
-        .catch((e: unknown) => {
-          const err = e as { name?: string };
-          if (!err || err.name !== 'AbortError') fallbackOpen();
-        });
-      return;
-    }
-
-    fallbackOpen();
+  const handleSendToSupplier = (supplier: 'lagos' | 'ph') => {
+    adminDispatch?.onMarkSent?.(supplier);
+    onToast(
+      `Opened ${supplier === 'lagos' ? 'Lagos' : 'Port Harcourt'} WhatsApp chat. Download the card PNG if you also want to attach it.`
+    );
   };
 
   const handleCopyText = () => {
@@ -431,9 +399,7 @@ export function SupplierDeliveryCardContent({
               ] as const
             ).map(([key, title, phone, sentAt]) => {
               const clean = cleanWaPhone(phone);
-              const directHref = clean
-                ? `https://wa.me/${clean}?text=${encodeURIComponent(supplierText)}`
-                : '';
+              const directHref = buildWhatsAppUrl(phone, supplierText);
               return (
                 <div
                   key={key}
@@ -452,24 +418,16 @@ export function SupplierDeliveryCardContent({
                   <span className="mb-2.5 text-[11.5px] text-mut">
                     {clean ? `+${clean}` : 'Number not set in Settings'}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => handleSendToSupplier(key, phone)}
-                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-[10px] border-[#1f7a3a] bg-[#1f7a3a] px-3 text-[13px] font-semibold text-white hover:border-[#18612e] hover:bg-[#18612e]"
+                  <a
+                    href={directHref}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => handleSendToSupplier(key)}
+                    className="inline-flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-[#1f7a3a] bg-[#1f7a3a] px-3 text-[13px] font-semibold text-white no-underline hover:border-[#18612e] hover:bg-[#18612e]"
                   >
                     <Icon name="wa" size={16} />
-                    {sentAt ? 'Resend on WhatsApp' : 'Send card + text'}
-                  </button>
-                  {directHref && (
-                    <a
-                      href={directHref}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="mt-1.5 text-center text-[11px] font-medium text-mut underline hover:text-ink"
-                    >
-                      Open chat directly (text only)
-                    </a>
-                  )}
+                    {sentAt ? 'Resend on WhatsApp' : 'Send on WhatsApp'}
+                  </a>
                   {sentAt && (
                     <span className="mt-1 text-center text-[10.5px] text-[#1f5a2c]">
                       Last sent {ago(sentAt)}
