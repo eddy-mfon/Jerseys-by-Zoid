@@ -80,3 +80,12 @@ npm run preview  # Preview the production build locally
 - `pickLocal` starts at `1500` in the base defaults and is immediately migrated to `5000` by the source's `if (!db.s.v5)` migration (matching the HTML's runtime behavior).
 - Duplicate keys in the source `KITS` object (`paris saint germain`, `borussia dortmund`, `bayern munich`, `inter miami`) were deduplicated to their last-wins values so TypeScript compiles cleanly with identical runtime output.
 - The `shop()` function present in the source script is never routed to by `route()`, so it was not mounted as a page.
+
+## Backend (WhatsApp → Paystack)
+
+The `backend/` folder contains a small Node/Express service (no database) that
+connects the “Continue to WhatsApp” checkout flow to Paystack: it auto-replies
+“Processing order now…”, parses the pre-filled order message, sends a Paystack
+checkout link, and confirms payment back on WhatsApp via webhook. See
+[`backend/README.md`](backend/README.md) for setup (Meta Cloud API + Paystack
+keys) — no frontend changes were required.
