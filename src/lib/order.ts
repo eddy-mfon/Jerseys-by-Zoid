@@ -1,3 +1,4 @@
+import { kit } from './kits';
 import { nn } from './pricing';
 import type { CartLine, Order, Product } from '../types';
 
@@ -86,17 +87,63 @@ export function downloadPngDataUrl(dataUrl: string, filename: string): void {
   }
 }
 
+/** Checks safely whether the current browser supports sharing image files via the Web Share API. */
+export function canShareFiles(files: File[]): boolean {
+  if (!files.length || typeof navigator === 'undefined' || typeof navigator.share !== 'function') {
+    return false;
+  }
+  if (typeof navigator.canShare !== 'function') return false;
+  try {
+    return navigator.canShare({ files });
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Formats clear, readable customization sampling lines (reverse side of the delivery card)
+ * shared by both customer WhatsApp messages and price-free supplier dispatch messages.
+ * NEVER includes prices, billing, or customer contact details.
+ */
+export function buildCustomizationSummaryLines(items: CartLine[], products: Product[]): string[] {
+  const customItems = items.filter((c) => Boolean(c.x));
+  if (!customItems.length) {
+    return ['None requested'];
+  }
+  const lines: string[] = [];
+  for (const c of customItems) {
+    const p = products.find((x) => x.id === c.id);
+    const label = p ? p.n : c.name || `Jersey #${c.id}`;
+    const [nm, num] = nn(c);
+    const printLabel = [nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join(' ') || c.x;
+    const style = p ? kit(p) : null;
+    const styleNote = style ? ` (${style.l} print · ${style.f})` : '';
+    const refNote = c.customImgUrl
+      ? `\n  Reference image: ${c.customImgUrl}`
+      : c.customImg
+        ? '\n  Reference image: attached on customization card'
+        : '';
+    lines.push(
+      `• ${label} (Size ${c.size}, Qty ${c.qty}) — Print: ${printLabel}${styleNote}${refNote}`
+    );
+  }
+  return lines;
+}
+
 /**
  * Builds the price-free WhatsApp dispatch text sent from the admin contact to suppliers.
+ * Clearly organizes Delivery Details, Jersey(s), and Customization Details (back of card).
  * Strictly includes ONLY jersey info, size/qty, custom print (if any), and delivery location.
  * Never includes prices, billing, naira symbols, totals, or customer contact details.
  */
 export function buildSupplierWhatsAppText(order: Order, products: Product[]): string {
   const items = order.items || [];
   const isPreOrder = Boolean(order.pre) || items.some((c) => Boolean(c.pre));
+  const customLines = buildCustomizationSummaryLines(items, products);
   const lines: string[] = [
     `zoid dispatch — Order ${order.no}${isPreOrder ? ' [PRE-ORDER]' : ''}`,
     '',
+    'Delivery details:',
     `Deliver to: ${order.destination || 'To be confirmed'}`,
     ...(order.mode ? [`Delivery method: ${order.mode}`] : []),
     '',
@@ -106,22 +153,16 @@ export function buildSupplierWhatsAppText(order: Order, products: Product[]): st
   if (items.length) {
     for (const c of items) {
       const p = products.find((x) => x.id === c.id);
-      const [nm, num] = nn(c);
-      const printLabel = [nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join(' ');
       const preTag = c.pre ? ' [PRE-ORDER]' : '';
-      const printPart = c.x ? ` · Print: ${printLabel || c.x}` : '';
-      const imgPart = c.customImgUrl
-        ? `\n  Reference image: ${c.customImgUrl}`
-        : c.customImg
-          ? '\n  Reference image: attached with order (admin view)'
-          : '';
-      lines.push(`• ${p ? p.n : `Jersey #${c.id}`}${preTag} — Size ${c.size}, Qty ${c.qty}${printPart}${imgPart}`);
+      lines.push(`• ${p ? p.n : c.name || `Jersey #${c.id}`}${preTag} — Size ${c.size}, Qty ${c.qty}`);
     }
   } else {
     lines.push('• See attached supplier dispatch card for jersey details.');
   }
 
-  lines.push('', 'Please confirm availability and prepare for dispatch to the location above.');
+  lines.push('', 'Customization details (back of card):', ...customLines);
+  lines.push('', 'Delivery card (front) & customization card (back) accompany this order.');
+  lines.push('Please confirm availability and prepare for dispatch to the location above.');
   return lines.join('\n');
 }
 

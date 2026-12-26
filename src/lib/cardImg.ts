@@ -584,3 +584,306 @@ export async function generateSupplierCardImg(
 
   return cv.toDataURL('image/png');
 }
+
+/**
+ * Generates the REVERSE SIDE (back of card) PNG displaying customization sampling & details.
+ * Reuses the exact Zoid card visual style and `drawJerseyBackPrintOnCanvas` layout math.
+ * Strictly price-free and free of customer phone/email so it is safe for both customers and suppliers.
+ */
+export async function generateCardBackImg(
+  no: string,
+  snap: CartLine[],
+  destination: string,
+  products: Product[],
+  modeLabel?: string
+): Promise<string> {
+  const getP = (c: CartLine): Product | undefined => products.find((p) => p.id === c.id);
+  const customItems = snap.filter((c) => Boolean(c.x));
+  const plainItems = snap.filter((c) => !c.x);
+
+  const measureCv = document.createElement('canvas');
+  const mctx = measureCv.getContext('2d')!;
+  const W = 900;
+  const PAD = 64;
+  const VALUE_X = 230;
+  const VALUE_MAX_W = W - PAD - VALUE_X;
+  const F = (w: number, s: number) => `${w} ${s}px Inter,Arial,sans-serif`;
+
+  const locValue = destination || 'Confirm on WhatsApp';
+  mctx.font = F(600, 20);
+  const locLines = wrapLines(mctx, locValue, VALUE_MAX_W);
+  const locHeight = Math.max(1, locLines.length) * 28 + (modeLabel ? 40 : 16);
+
+  const customTotalH = customItems.length ? customItems.length * 250 : 120;
+  const plainTotalH = plainItems.length ? 46 + plainItems.length * 32 : 0;
+  const H = 160 + 36 + locHeight + 44 + customTotalH + plainTotalH + 86;
+
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const x = cv.getContext('2d')!;
+
+  const rr = (a: number, b: number, w: number, h: number, r: number, f: string) => {
+    x.beginPath();
+    if (x.roundRect) {
+      x.roundRect(a, b, w, h, r);
+    } else {
+      x.rect(a, b, w, h);
+    }
+    x.fillStyle = f;
+    x.fill();
+  };
+
+  const t = (
+    s: string,
+    a: number,
+    b: number,
+    f: string,
+    c: string,
+    al: CanvasTextAlign = 'left'
+  ) => {
+    x.font = f;
+    x.fillStyle = c;
+    x.textAlign = al;
+    x.fillText(s, a, b);
+  };
+
+  const ln = (y: number) => {
+    x.save();
+    x.setLineDash([8, 8]);
+    x.strokeStyle = '#b9b4a8';
+    x.lineWidth = 2;
+    x.beginPath();
+    x.moveTo(PAD, y);
+    x.lineTo(W - PAD, y);
+    x.stroke();
+    x.restore();
+  };
+
+  // For the back customization card, strictly prefer uploaded photo, then back jersey photo (slot 1).
+  // Never overlay back printing onto a front photo (slot 0); fall back to dark silhouette instead.
+  const ims = await Promise.all(
+    customItems.map(
+      (c) =>
+        new Promise<{ img: HTMLImageElement | null; url: string }>((resolve) => {
+          const pp = getP(c);
+          const u = c.customImg || (pp ? imgSrc(pp, 1) : '');
+          if (!u) return resolve({ img: null, url: '' });
+          const i = new Image();
+          i.onload = () => resolve({ img: i, url: u });
+          i.onerror = () => resolve({ img: null, url: u });
+          i.src = u;
+        })
+    )
+  );
+
+  if (typeof document !== 'undefined' && 'fonts' in document) {
+    try {
+      await document.fonts.ready;
+    } catch {
+      // ignore font loading failures
+    }
+  }
+
+  rr(0, 0, W, H, 0, '#f4f2ee');
+  rr(30, 30, W - 60, H - 60, 24, '#fff');
+
+  if (typeof Path2D !== 'undefined') {
+    x.save();
+    x.translate(PAD, 60);
+    const scale = 58 / 72;
+    x.scale(scale, scale);
+    x.fillStyle = '#1c211e';
+    x.fill(new Path2D(LOGOP), 'evenodd');
+    x.restore();
+  }
+  t('BACK · CUSTOMIZATION', W - PAD, 82, F(600, 16), '#6b6e68', 'right');
+  t(`Order ${no}`, W - PAD, 114, F(700, 26), '#8a0303', 'right');
+
+  let y = 148;
+  ln(y);
+  y += 38;
+
+  // Delivery destination reminder linking reverse side to front delivery card
+  t('Deliver to', PAD, y, F(500, 18), '#6b6e68');
+  x.font = F(600, 20);
+  x.fillStyle = '#1c211e';
+  x.textAlign = 'left';
+  locLines.forEach((line, li) => {
+    x.fillText(line, VALUE_X, y + li * 28);
+  });
+  let nextY = y + locLines.length * 28;
+  if (modeLabel) {
+    t(modeLabel, VALUE_X, nextY + 4, F(500, 16), '#8a0303');
+    nextY += 24;
+  }
+  y = nextY + 18;
+
+  ln(y);
+  y += 36;
+
+  if (customItems.length) {
+    customItems.forEach((c, i) => {
+      const S = 210;
+      const pp = getP(c);
+      const printKit = pp ? kit(pp) : { c: '#ffffff', f: 'Oswald', l: 'club style' };
+      const [nm, num] = nn(c);
+      const loaded = ims[i];
+
+      rr(PAD, y, S, S, 14, '#ebe8e1');
+      const imageRect = loaded.img
+        ? getContainedRect(S, S, loaded.img.width, loaded.img.height)
+        : { x: 0, y: 0, width: S, height: S };
+
+      if (loaded.img) {
+        x.save();
+        x.globalCompositeOperation = c.customImg ? 'source-over' : 'multiply';
+        x.drawImage(
+          loaded.img,
+          PAD + imageRect.x,
+          y + imageRect.y,
+          imageRect.width,
+          imageRect.height
+        );
+        x.restore();
+      } else {
+        drawJerseySilhouetteOnCanvas(x, PAD, y, S);
+      }
+
+      const useSilhouette = !loaded.img;
+      const silScale = Math.min((S * 0.84) / 100, (S * 0.84) / 110);
+      const drawRect = useSilhouette
+        ? {
+            x: PAD + S * 0.08 + (S * 0.84 - 100 * silScale) / 2,
+            y: y + S * 0.08 + (S * 0.84 - 110 * silScale) / 2,
+            width: 100 * silScale,
+            height: 110 * silScale,
+          }
+        : {
+            x: PAD + imageRect.x,
+            y: y + imageRect.y,
+            width: imageRect.width,
+            height: imageRect.height,
+          };
+
+      drawJerseyBackPrintOnCanvas(
+        x,
+        drawRect,
+        useSilhouette ? undefined : loaded.url || undefined,
+        nm,
+        num,
+        printKit,
+        useSilhouette ? false : Boolean(pp?.lt),
+        useSilhouette ? SILHOUETTE_BOUNDS : undefined
+      );
+
+      const tx = PAD + S + 28;
+      const maxTW = W - PAD - tx;
+      const title = pp ? pp.n : c.name || `Jersey #${c.id}`;
+      const nameLines = wrapLines(x, title, maxTW);
+      t(nameLines[0] || title, tx, y + 34, F(700, 22), '#1c211e');
+      if (nameLines[1]) {
+        t(nameLines[1], tx, y + 62, F(700, 22), '#1c211e');
+      }
+      const metaY = y + (nameLines[1] ? 92 : 66);
+      t(
+        `Size ${c.size}  ·  Qty ${c.qty}${c.pre ? '  ·  PRE-ORDER' : ''}`,
+        tx,
+        metaY,
+        F(600, 18),
+        c.pre ? '#8a0303' : '#6b6e68'
+      );
+
+      // Print details card
+      rr(tx, metaY + 18, Math.min(maxTW, 490), 86, 12, '#fff3f3');
+      t('CUSTOM PRINT SAMPLING', tx + 16, metaY + 41, F(700, 12), '#8a0303');
+      const printText = [nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join('  ') || c.x;
+      t(printText, tx + 16, metaY + 70, F(700, 24), '#1c211e');
+      t(`Style: ${printKit.l} · ${printKit.f}`, tx + 16, metaY + 94, F(500, 14), '#6b6e68');
+
+      y += 250;
+    });
+  } else {
+    rr(PAD, y, W - PAD * 2, 92, 14, '#f4f2ee');
+    t('No custom print requested for this order.', W / 2, y + 54, F(600, 20), '#6b6e68', 'center');
+    y += 120;
+  }
+
+  if (plainItems.length) {
+    t('NO CUSTOM PRINT ON:', PAD, y + 18, F(700, 12), '#6b6e68');
+    y += 38;
+    plainItems.forEach((c) => {
+      const pp = getP(c);
+      const label = pp ? pp.n : c.name || `Jersey #${c.id}`;
+      t(`• ${label} — Size ${c.size}, Qty ${c.qty}`, PAD, y + 12, F(500, 17), '#1c211e');
+      y += 32;
+    });
+    y += 8;
+  }
+
+  ln(y);
+  t(
+    'Reverse side of delivery card · Confirm print spelling & number before pressing.',
+    W / 2,
+    y + 42,
+    F(500, 16),
+    '#6b6e68',
+    'center'
+  );
+
+  return cv.toDataURL('image/png');
+}
+
+/**
+ * Composes front (delivery card) and back (customization sampling) PNGs into one double-sided sheet
+ * so WhatsApp recipients can view both sides in a single attached image.
+ */
+export async function generateDoubleSidedCardImg(
+  frontDataUrl: string,
+  backDataUrl: string
+): Promise<string> {
+  const load = (src: string) =>
+    new Promise<HTMLImageElement>((resolve, reject) => {
+      const im = new Image();
+      im.onload = () => resolve(im);
+      im.onerror = reject;
+      im.src = src;
+    });
+
+  const [front, back] = await Promise.all([load(frontDataUrl), load(backDataUrl)]);
+  const W = Math.max(front.width, back.width);
+  const DIVIDER_H = 56;
+  const H = front.height + DIVIDER_H + back.height;
+
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d')!;
+
+  ctx.fillStyle = '#f4f2ee';
+  ctx.fillRect(0, 0, W, H);
+  ctx.drawImage(front, Math.round((W - front.width) / 2), 0);
+
+  const dy = front.height + DIVIDER_H / 2;
+  ctx.save();
+  ctx.setLineDash([12, 10]);
+  ctx.strokeStyle = '#9f9a8c';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(64, dy);
+  ctx.lineTo(W - 64, dy);
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.fillStyle = '#f4f2ee';
+  ctx.fillRect(W / 2 - 140, dy - 16, 280, 32);
+  ctx.font = '700 13px Inter,Arial,sans-serif';
+  ctx.fillStyle = '#6b6e68';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('REVERSE SIDE · CUSTOMIZATION', W / 2, dy);
+
+  ctx.drawImage(back, Math.round((W - back.width) / 2), front.height + DIVIDER_H);
+
+  return cv.toDataURL('image/png');
+}

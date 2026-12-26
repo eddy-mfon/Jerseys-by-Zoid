@@ -51,11 +51,24 @@ export const nearestSupplierKm = (lat: number, lng: number): number => {
   return Math.round(minStraightKm * factor * 10) / 10;
 };
 
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function hasWordMatch(haystack: string, needle: string): boolean {
+  if (!haystack || !needle) return false;
+  return new RegExp(`(?:^|\\b)${escapeRegExp(needle)}(?:\\b|$)`).test(haystack);
+}
+
 /**
- * Estimates road km from the nearest supplier origin for a given area or address text.
- * Matches exact place labels first, then falls back to fuzzy/substring match within Lagos & PH areas.
+ * Estimates road km AND returns the matched area label from the nearest supplier origin.
+ * Matches exact place labels first, then word-boundary area segments, then fuzzy match.
  */
-export const kmOf = (text: string, _s?: Settings, preferredZone?: Zone): number | null => {
+export const kmOfWithLabel = (
+  text: string,
+  _s?: Settings,
+  preferredZone?: Zone
+): { km: number; label: string } | null => {
   const q = norm(text);
   if (!q) return null;
 
@@ -70,10 +83,10 @@ export const kmOf = (text: string, _s?: Settings, preferredZone?: Zone): number 
   // 1. Exact label match
   const exact = candidates.find((p) => norm(p[0]) === q);
   if (exact && exact[2] != null && exact[3] != null) {
-    return nearestSupplierKm(exact[2], exact[3]);
+    return { km: nearestSupplierKm(exact[2], exact[3]), label: exact[0] };
   }
 
-  // 2. Match any known area segment contained inside the customer's address / area input
+  // 2. Match any known area segment contained inside the customer's input (word-boundary safe)
   const genericSegments = new Set(['lagos', 'port harcourt', 'port harcourt town']);
   const contained = candidates
     .flatMap((p) =>
@@ -83,10 +96,10 @@ export const kmOf = (text: string, _s?: Settings, preferredZone?: Zone): number 
         .filter((seg) => seg.length >= 3 && !genericSegments.has(seg))
         .map((seg) => ({ p, areaOnly: seg }))
     )
-    .filter((item) => q.includes(item.areaOnly))
+    .filter((item) => hasWordMatch(q, item.areaOnly))
     .sort((a, b) => b.areaOnly.length - a.areaOnly.length)[0];
   if (contained && contained.p[2] != null && contained.p[3] != null) {
-    return nearestSupplierKm(contained.p[2], contained.p[3]);
+    return { km: nearestSupplierKm(contained.p[2], contained.p[3]), label: contained.p[0] };
   }
 
   // 3. Fuzzy match fallback
@@ -95,11 +108,18 @@ export const kmOf = (text: string, _s?: Settings, preferredZone?: Zone): number 
     .filter((x): x is { p: typeof x.p; s: number } => x.s != null)
     .sort((a, b) => a.s - b.s)[0];
   if (scored && scored.p[2] != null && scored.p[3] != null) {
-    return nearestSupplierKm(scored.p[2], scored.p[3]);
+    return { km: nearestSupplierKm(scored.p[2], scored.p[3]), label: scored.p[0] };
   }
 
   return null;
 };
+
+/**
+ * Estimates road km from the nearest supplier origin for a given area or address text.
+ * Matches exact place labels first, then falls back to fuzzy/substring match within Lagos & PH areas.
+ */
+export const kmOf = (text: string, s?: Settings, preferredZone?: Zone): number | null =>
+  kmOfWithLabel(text, s, preferredZone)?.km ?? null;
 
 /**
  * Computes distance fee using the exact rule:
@@ -142,7 +162,7 @@ export const kmFromStateCapital = (
   const capNorm = norm(info.capital);
   const townHits = info.towns
     .map((t) => ({ t, n: norm(t.name) }))
-    .filter(({ n }) => n.length >= 3 && query.includes(n))
+    .filter(({ n }) => n.length >= 3 && hasWordMatch(query, n))
     .sort((a, b) => b.n.length - a.n.length);
 
   // Prefer a specific non-capital town match if present (e.g. "Eket" even if "Uyo Road" appears)
@@ -153,7 +173,7 @@ export const kmFromStateCapital = (
     return { km: roadKm, matchedTown: t.name, isCapital: false, capital: info.capital };
   }
 
-  if (capNorm && query.includes(capNorm)) {
+  if (capNorm && hasWordMatch(query, capNorm)) {
     return { km: 0, matchedTown: info.capital, isCapital: true, capital: info.capital };
   }
 
@@ -185,6 +205,8 @@ export interface DeliveryFeeResult {
   distanceKm: number | null;
   capitalName?: string;
   matchedTown?: string | null;
+  /** Customer-facing matched area/zone label (never contains internal origin names/coords). */
+  matchedLocation?: string;
 }
 
 /**
@@ -211,10 +233,20 @@ export function calculateDeliveryFee(args: {
   const { state, mode, area, university, address, roadDistanceKm } = args;
 
   if (mode === 'pick') {
-    return { fee: DELIVERY_CONFIG.flat.pickupFee, basis: 'pickup', distanceKm: null };
+    return {
+      fee: DELIVERY_CONFIG.flat.pickupFee,
+      basis: 'pickup',
+      distanceKm: null,
+      matchedLocation: state ? `GUO pickup · ${state}` : 'GUO pickup',
+    };
   }
   if (mode === 'exp') {
-    return { fee: DELIVERY_CONFIG.flat.expressFee, basis: 'express', distanceKm: null };
+    return {
+      fee: DELIVERY_CONFIG.flat.expressFee,
+      basis: 'express',
+      distanceKm: null,
+      matchedLocation: state ? `Express · ${state}` : 'Express delivery',
+    };
   }
   if (mode !== 'door') {
     return { fee: 0, basis: 'fallback', distanceKm: null };
@@ -222,25 +254,45 @@ export function calculateDeliveryFee(args: {
 
   // CU is always fixed (never distance-priced), even though CU is in Ogun State
   if (isCovenantUniversity(university, address || area)) {
-    return { fee: DELIVERY_CONFIG.fallback.cuFixedFee, basis: 'cu', distanceKm: null };
+    return {
+      fee: DELIVERY_CONFIG.fallback.cuFixedFee,
+      basis: 'cu',
+      distanceKm: null,
+      matchedLocation: 'Covenant University',
+    };
   }
 
   const zone = stZ(state);
   if (zone === 'G') {
-    return { fee: DELIVERY_CONFIG.fallback.ogunFixedFee, basis: 'ogun', distanceKm: null };
+    return {
+      fee: DELIVERY_CONFIG.fallback.ogunFixedFee,
+      basis: 'ogun',
+      distanceKm: null,
+      matchedLocation: 'Ogun State',
+    };
   }
 
   if (zone === 'L' || zone === 'P') {
-    const resolvedKm =
-      roadDistanceKm != null && Number.isFinite(roadDistanceKm) && roadDistanceKm >= 0
-        ? roadDistanceKm
-        : kmOf(area || '', undefined, zone) ?? kmOf(address || '', undefined, zone);
-
-    if (resolvedKm != null) {
+    if (roadDistanceKm != null && Number.isFinite(roadDistanceKm) && roadDistanceKm >= 0) {
       return {
-        fee: distanceFeeFromKm(resolvedKm),
+        fee: distanceFeeFromKm(roadDistanceKm),
         basis: 'distance',
-        distanceKm: resolvedKm,
+        distanceKm: roadDistanceKm,
+        matchedLocation: area || state,
+      };
+    }
+
+    const matched =
+      kmOfWithLabel(area || '', undefined, zone) ??
+      kmOfWithLabel(address || '', undefined, zone) ??
+      kmOfWithLabel(university || '', undefined, zone);
+
+    if (matched) {
+      return {
+        fee: distanceFeeFromKm(matched.km),
+        basis: 'distance',
+        distanceKm: matched.km,
+        matchedLocation: matched.label,
       };
     }
 
@@ -255,7 +307,8 @@ export function calculateDeliveryFee(args: {
   }
 
   // All other states: ₦5,000 at state capital + distance pricing outside capital
-  const capRes = kmFromStateCapital(state, area, address);
+  const combinedDetail = [address, university].filter(Boolean).join(' ');
+  const capRes = kmFromStateCapital(state, area, combinedDetail);
   if (capRes) {
     if (roadDistanceKm != null && Number.isFinite(roadDistanceKm) && roadDistanceKm >= 0) {
       return {
@@ -264,6 +317,7 @@ export function calculateDeliveryFee(args: {
         distanceKm: roadDistanceKm,
         capitalName: capRes.capital,
         matchedTown: capRes.matchedTown,
+        matchedLocation: capRes.matchedTown ? `${capRes.matchedTown}, ${state}` : state,
       };
     }
     if (!capRes.isCapital && capRes.km != null && capRes.km > DELIVERY_CONFIG.distance.baseKm) {
@@ -273,6 +327,7 @@ export function calculateDeliveryFee(args: {
         distanceKm: capRes.km,
         capitalName: capRes.capital,
         matchedTown: capRes.matchedTown,
+        matchedLocation: capRes.matchedTown ? `${capRes.matchedTown}, ${state}` : state,
       };
     }
     return {
@@ -281,6 +336,7 @@ export function calculateDeliveryFee(args: {
       distanceKm: capRes.isCapital ? 0 : null,
       capitalName: capRes.capital,
       matchedTown: capRes.matchedTown,
+      matchedLocation: capRes.matchedTown ? `${capRes.matchedTown} (state capital)` : undefined,
     };
   }
 

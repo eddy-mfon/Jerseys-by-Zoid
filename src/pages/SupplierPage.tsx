@@ -6,24 +6,28 @@ import {
   OrderJerseyCollage,
   SupplierDeliveryCardModal,
 } from '../components/SupplierDeliveryCardModal';
-import { LEAGUES, SZ } from '../data/catalog';
+import { KNOWN, LEAGUES, SZ } from '../data/catalog';
 import { ago, fmtQ, isPre } from '../lib/format';
 import { resolveOrderDisplayItems } from '../lib/order';
 import { core, norm, score } from '../lib/search';
-import type { Database, Order, Product, SupplierTab } from '../types';
+import type { Database, KnownClub, Order, Product, SupplierTab } from '../types';
+
+export interface SupplierUpdatePayload {
+  kind: 'update' | 'new';
+  pid?: number;
+  name: string;
+  league: string;
+  sizes: Record<string, number>;
+}
 
 interface SupplierPageProps {
   db: Database;
+  clubs?: KnownClub[];
   tab: SupplierTab;
   onTabChange: (t: SupplierTab) => void;
   onLogout: () => void;
-  onSubmitUpdate: (args: {
-    kind: 'update' | 'new';
-    pid?: number;
-    name: string;
-    league: string;
-    sizes: Record<string, number>;
-  }) => void;
+  onSubmitUpdate: (args: SupplierUpdatePayload) => void;
+  onSubmitUpdatesBatch?: (entries: SupplierUpdatePayload[]) => void;
   onToast: (message: string) => void;
 }
 
@@ -150,21 +154,685 @@ function SupplierCatalogCard({
   );
 }
 
+const KIT_SUFFIX_PRESETS = ['Home 2026/27', 'Away 2026/27', 'Third 2026/27', 'Retro'] as const;
+
+interface BulkTeamDraft {
+  key: string;
+  club: string;
+  name: string;
+  league: string;
+  sizes: Record<string, string>;
+  invalid: Set<string>;
+  noStockErr?: boolean;
+}
+
+function findMatchingProduct(products: Product[], fullName: string): Product | undefined {
+  const n = norm(fullName);
+  if (!n) return undefined;
+  return products.find((x) => x.cat !== 'Zoid Specials' && norm(x.n) === n);
+}
+
+function BulkAddTeamsPanel({
+  products,
+  clubs,
+  onSubmitBatch,
+  onDone,
+  onToast,
+}: {
+  products: Product[];
+  clubs: KnownClub[];
+  onSubmitBatch: (entries: SupplierUpdatePayload[]) => void;
+  onDone: () => void;
+  onToast: (msg: string) => void;
+}) {
+  const [leagueFilter, setLeagueFilter] = useState<string>('Premier League');
+  const [teamQuery, setTeamQuery] = useState('');
+  const [kitSuffix, setKitSuffix] = useState('Home 2026/27');
+  const [customTeam, setCustomTeam] = useState('');
+  const [selected, setSelected] = useState<BulkTeamDraft[]>([]);
+  const [templateSizes, setTemplateSizes] = useState<Record<string, string>>({});
+  const [reviewing, setReviewing] = useState(false);
+
+  const availableLeagues = useMemo(() => {
+    const set = new Set<string>([...LEAGUES, ...clubs.map(([, lg]) => lg), 'Other']);
+    return [...set].filter(Boolean);
+  }, [clubs]);
+
+  const filteredTeams = useMemo(() => {
+    const q = norm(teamQuery);
+    return clubs.filter(([club, lg]) => {
+      if (leagueFilter && leagueFilter !== 'All leagues' && lg !== leagueFilter) return false;
+      if (!q) return true;
+      return score(q, norm(`${club} ${lg}`), '') != null;
+    });
+  }, [clubs, leagueFilter, teamQuery]);
+
+  const selectedKeys = useMemo(() => new Set(selected.map((item) => item.key)), [selected]);
+
+  const buildJerseyName = (club: string, suffix: string) => {
+    const s = suffix.trim().replace(/\s+/g, ' ');
+    return s ? `${club} ${s}` : club;
+  };
+
+  const makeDraft = (club: string, league: string): BulkTeamDraft => {
+    const key = norm(club);
+    const defaultSizes = Object.fromEntries(SZ.map((z) => [z, templateSizes[z] ?? '']));
+    return {
+      key,
+      club,
+      name: buildJerseyName(club, kitSuffix),
+      league: league || 'Other',
+      sizes: defaultSizes,
+      invalid: new Set(),
+    };
+  };
+
+  const toggleTeam = (club: string, league: string) => {
+    const key = norm(club);
+    setSelected((prev) =>
+      prev.some((item) => item.key === key)
+        ? prev.filter((item) => item.key !== key)
+        : [...prev, makeDraft(club, league)]
+    );
+  };
+
+  const handleSelectAllVisible = () => {
+    setSelected((prev) => {
+      const existing = new Set(prev.map((x) => x.key));
+      const additions = filteredTeams
+        .filter(([club]) => !existing.has(norm(club)))
+        .map(([club, lg]) => makeDraft(club, lg));
+      return additions.length ? [...prev, ...additions] : prev;
+    });
+  };
+
+  const handleAddCustomTeam = () => {
+    const clean = customTeam.trim().replace(/\s+/g, ' ');
+    if (!clean) {
+      onToast('Enter a team name first.');
+      return;
+    }
+    const key = norm(clean);
+    if (selectedKeys.has(key)) {
+      onToast(`${clean} is already selected.`);
+      return;
+    }
+    const lg = leagueFilter && leagueFilter !== 'All leagues' ? leagueFilter : 'Other';
+    setSelected((prev) => [...prev, makeDraft(clean, lg)]);
+    setCustomTeam('');
+  };
+
+  const handleSuffixChange = (nextSuffix: string) => {
+    const prevSuffix = kitSuffix;
+    setKitSuffix(nextSuffix);
+    // Keep auto-generated names in sync without overwriting manual edits
+    setSelected((prev) =>
+      prev.map((item) => {
+        const expectedPrev = buildJerseyName(item.club, prevSuffix);
+        return item.name === expectedPrev
+          ? { ...item, name: buildJerseyName(item.club, nextSuffix) }
+          : item;
+      })
+    );
+  };
+
+  const handleApplyTemplateSizes = () => {
+    const { sizes, invalid } = parseSizeMap(templateSizes);
+    if (!sizes || invalid.size) {
+      onToast('Use whole numbers, 0 or more.');
+      return;
+    }
+    if (!selected.length) {
+      onToast('Select at least one team first.');
+      return;
+    }
+    setSelected((prev) =>
+      prev.map((item) => ({
+        ...item,
+        sizes: Object.fromEntries(SZ.map((z) => [z, templateSizes[z] ?? ''])),
+        invalid: new Set(),
+        noStockErr: false,
+      }))
+    );
+    onToast(`Applied sizes to ${selected.length} team${selected.length === 1 ? '' : 's'}.`);
+  };
+
+  const updateItem = (key: string, patch: Partial<BulkTeamDraft>) => {
+    setSelected((prev) => prev.map((item) => (item.key === key ? { ...item, ...patch } : item)));
+  };
+
+  const updateItemSize = (key: string, size: string, value: string) => {
+    setSelected((prev) =>
+      prev.map((item) =>
+        item.key === key
+          ? {
+              ...item,
+              sizes: { ...item.sizes, [size]: value },
+              invalid: new Set([...item.invalid].filter((z) => z !== size)),
+              noStockErr: false,
+            }
+          : item
+      )
+    );
+  };
+
+  const removeItem = (key: string) => {
+    setSelected((prev) => prev.filter((item) => item.key !== key));
+  };
+
+  const validateSelections = (): SupplierUpdatePayload[] | null => {
+    if (!selected.length) {
+      onToast('Select at least one team first.');
+      return null;
+    }
+    let hasError = false;
+    let firstErrorMsg = '';
+    const payloads: SupplierUpdatePayload[] = [];
+
+    const nextSelected = selected.map((item) => {
+      const cleanName = item.name.trim().replace(/\s+/g, ' ');
+      const { sizes, invalid } = parseSizeMap(item.sizes);
+      const missingStock = Boolean(sizes && !SZ.some((z) => sizes[z] > 0));
+      if (!cleanName && !firstErrorMsg) {
+        firstErrorMsg = 'Every selected team needs a jersey name.';
+      }
+      if (invalid.size && !firstErrorMsg) {
+        firstErrorMsg = `Use whole numbers (0 or more) for ${item.club}.`;
+      }
+      if (missingStock && !firstErrorMsg) {
+        firstErrorMsg = `Enter stock for at least one size for ${cleanName || item.club}.`;
+      }
+      if (!cleanName || !sizes || missingStock) {
+        hasError = true;
+        return { ...item, invalid, noStockErr: missingStock };
+      }
+      const existing = findMatchingProduct(products, cleanName);
+      payloads.push(
+        existing
+          ? {
+              kind: 'update',
+              pid: existing.id,
+              name: existing.n,
+              league: existing.league || item.league,
+              sizes,
+            }
+          : {
+              kind: 'new',
+              name: cleanName,
+              league: item.league || 'Other',
+              sizes,
+            }
+      );
+      return { ...item, invalid: new Set<string>(), noStockErr: false };
+    });
+
+    setSelected(nextSelected);
+    if (hasError) {
+      onToast(firstErrorMsg || 'Check the highlighted teams before reviewing.');
+      return null;
+    }
+    return payloads;
+  };
+
+  const handleGoReview = () => {
+    if (validateSelections()) {
+      setReviewing(true);
+    }
+  };
+
+  const handleSubmitAll = () => {
+    const payloads = validateSelections();
+    if (!payloads) {
+      setReviewing(false);
+      return;
+    }
+    onSubmitBatch(payloads);
+    const newCount = payloads.filter((p) => p.kind === 'new').length;
+    const updCount = payloads.length - newCount;
+    const parts: string[] = [];
+    if (newCount) parts.push(`${newCount} new`);
+    if (updCount) parts.push(`${updCount} stock update${updCount === 1 ? '' : 's'}`);
+    onToast(
+      `Sent ${payloads.length} jersey${payloads.length === 1 ? '' : 's'} to admin (${parts.join(', ')}).`
+    );
+    setSelected([]);
+    setTemplateSizes({});
+    setReviewing(false);
+    onDone();
+  };
+
+  const reviewItems = useMemo(() => {
+    if (!reviewing) return [];
+    return selected.map((item) => {
+      const cleanName = item.name.trim().replace(/\s+/g, ' ');
+      const { sizes } = parseSizeMap(item.sizes);
+      const safeSizes = sizes || {};
+      const existing = findMatchingProduct(products, cleanName);
+      const totalUnits = SZ.reduce((a, z) => a + (safeSizes[z] || 0), 0);
+      return {
+        key: item.key,
+        name: existing ? existing.n : cleanName,
+        league: existing ? existing.league || item.league : item.league,
+        kind: existing ? ('update' as const) : ('new' as const),
+        sizes: safeSizes,
+        totalUnits,
+      };
+    });
+  }, [reviewing, selected, products]);
+
+  const totalUnits = useMemo(
+    () => reviewItems.reduce((sum, item) => sum + item.totalUnits, 0),
+    [reviewItems]
+  );
+
+  if (reviewing) {
+    const newCount = reviewItems.filter((r) => r.kind === 'new').length;
+    const updateCount = reviewItems.length - newCount;
+
+    return (
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2 border-b-2 border-dashed border-line pb-3">
+          <div>
+            <h2 className="mb-1 text-[20px] font-semibold">Review bulk submission</h2>
+            <p className="m-0 text-[13px] text-mut">
+              Confirm every team and its sizes below before sending everything to the admin.
+            </p>
+          </div>
+          <span className="rounded-full bg-pill px-3 py-1 text-[12px] font-semibold text-ink">
+            {reviewItems.length} team{reviewItems.length === 1 ? '' : 's'} · {totalUnits} unit
+            {totalUnits === 1 ? '' : 's'}
+          </span>
+        </div>
+
+        <div className="flex flex-wrap gap-2 text-[12px]">
+          {newCount > 0 && (
+            <span className="rounded-full bg-accent px-2.5 py-0.5 font-semibold text-white">
+              {newCount} new jersey{newCount === 1 ? '' : 's'}
+            </span>
+          )}
+          {updateCount > 0 && (
+            <span className="rounded-full bg-pill px-2.5 py-0.5 font-semibold text-ink">
+              {updateCount} stock update{updateCount === 1 ? '' : 's'}
+            </span>
+          )}
+        </div>
+
+        <ul className="grid list-none gap-2.5 p-0">
+          {reviewItems.map((item) => (
+            <li
+              key={item.key}
+              className="rounded-[12px] border border-line bg-bg/50 px-3.5 py-3"
+            >
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <b className="block break-words text-[14.5px] font-semibold text-ink">
+                    {item.name}
+                  </b>
+                  <span className="text-[12px] text-mut">{item.league}</span>
+                </div>
+                <span
+                  className={`flex-none rounded-full px-2.5 py-[2px] text-[11px] font-semibold ${
+                    item.kind === 'new' ? 'bg-accent text-white' : 'bg-pill text-ink'
+                  }`}
+                >
+                  {item.kind === 'new' ? 'New jersey' : 'Stock update'}
+                </span>
+              </div>
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[12.5px]">
+                <span className="font-medium text-ink">{fmtQ(item.sizes)}</span>
+                <span className="text-mut">{item.totalUnits} total</span>
+              </div>
+            </li>
+          ))}
+        </ul>
+
+        <div className="grid grid-cols-[1fr_2fr] gap-2.5 max-[480px]:grid-cols-1">
+          <button
+            type="button"
+            onClick={() => setReviewing(false)}
+            className="inline-flex min-h-[50px] items-center justify-center gap-1.5 rounded-[10px] border-line bg-white text-[14px] font-medium text-ink"
+          >
+            <Icon name="l" size={16} /> Back to edit
+          </button>
+          <button
+            type="button"
+            onClick={handleSubmitAll}
+            className="inline-flex min-h-[50px] items-center justify-center gap-2 border-ink bg-ink text-[15px] font-medium text-white hover:border-accent hover:bg-accent"
+          >
+            <Icon name="ok" size={18} /> Submit all {reviewItems.length} jersey
+            {reviewItems.length === 1 ? '' : 's'}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div>
+        <h2 className="mb-1 text-[20px] font-semibold">Bulk add jerseys by team</h2>
+        <p className="m-0 text-[13px] text-mut">
+          Select multiple teams at once, set available sizes for each team, review, and send them
+          all together.
+        </p>
+      </div>
+
+      {/* Step 1: League + kit name suffix */}
+      <div className="grid grid-cols-2 gap-3 max-[580px]:grid-cols-1">
+        <label className="m-0">
+          League
+          <select
+            value={leagueFilter}
+            onChange={(e) => setLeagueFilter(e.target.value)}
+            className="mb-0 mt-1"
+          >
+            <option value="All leagues">All leagues</option>
+            {availableLeagues.map((l) => (
+              <option key={l} value={l}>
+                {l}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="m-0">
+          Kit type / season suffix
+          <input
+            value={kitSuffix}
+            onChange={(e) => handleSuffixChange(e.target.value)}
+            placeholder="e.g. Home 2026/27"
+            maxLength={40}
+            className="mb-0 mt-1"
+          />
+        </label>
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {KIT_SUFFIX_PRESETS.map((preset) => (
+          <button
+            key={preset}
+            type="button"
+            onClick={() => handleSuffixChange(preset)}
+            className={`min-h-[32px] rounded-full px-3 py-0 text-[12px] font-medium ${
+              kitSuffix === preset ? 'z-on' : 'bg-bg/70'
+            }`}
+          >
+            {preset}
+          </button>
+        ))}
+      </div>
+
+      {/* Step 2: Multi-select teams */}
+      <div className="rounded-[12px] border border-line bg-bg/40 p-3.5">
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <b className="text-[13.5px] font-semibold text-ink">
+            1. Select teams ({selected.length} selected)
+          </b>
+          <div className="flex flex-wrap gap-1.5">
+            <button
+              type="button"
+              onClick={handleSelectAllVisible}
+              className="min-h-[32px] rounded-full px-3 py-0 text-[12px] font-medium"
+            >
+              Select all visible
+            </button>
+            {selected.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setSelected([])}
+                className="min-h-[32px] rounded-full px-3 py-0 text-[12px] font-medium text-mut"
+              >
+                Clear ({selected.length})
+              </button>
+            )}
+          </div>
+        </div>
+
+        <input
+          value={teamQuery}
+          onChange={(e) => setTeamQuery(e.target.value)}
+          placeholder={`Search ${leagueFilter === 'All leagues' ? 'all' : leagueFilter} teams, e.g. Arsenal`}
+          aria-label="Filter teams"
+          autoComplete="off"
+          className="mb-2.5 mt-0"
+        />
+
+        <div className="grid max-h-[260px] grid-cols-2 gap-2 overflow-y-auto pr-0.5 sm:grid-cols-3">
+          {filteredTeams.map(([club, lg]) => {
+            const key = norm(club);
+            const checked = selectedKeys.has(key);
+            const candidateName = buildJerseyName(club, kitSuffix);
+            const exists = Boolean(findMatchingProduct(products, candidateName));
+            return (
+              <label
+                key={`${lg}-${club}`}
+                className={`m-0 flex cursor-pointer items-start gap-2 rounded-[10px] border px-2.5 py-2 text-[13px] font-normal transition-colors ${
+                  checked
+                    ? 'border-ink bg-white shadow-[0_0_0_1px_var(--ink)]'
+                    : 'border-line bg-white/80 hover:border-ink/40'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleTeam(club, lg)}
+                  className="m-0 mt-0.5 h-4 w-4 flex-none accent-accent"
+                />
+                <span className="min-w-0 flex-1">
+                  <b className="block truncate text-[13px] font-semibold text-ink">{club}</b>
+                  <span className="block truncate text-[11px] text-mut">
+                    {exists ? 'In catalog · update' : lg}
+                  </span>
+                </span>
+              </label>
+            );
+          })}
+          {!filteredTeams.length && (
+            <p className="col-span-full py-4 text-center text-[13px] text-mut">
+              No matching teams. Add a custom team below.
+            </p>
+          )}
+        </div>
+
+        <div className="mt-3 flex gap-2 max-[480px]:flex-col">
+          <input
+            value={customTeam}
+            onChange={(e) => setCustomTeam(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleAddCustomTeam();
+              }
+            }}
+            placeholder="Or add another team name..."
+            aria-label="Add custom team name"
+            className="m-0 flex-1"
+          />
+          <button
+            type="button"
+            onClick={handleAddCustomTeam}
+            className="min-h-[44px] flex-none rounded-[10px] px-4 text-[13px] font-medium"
+          >
+            + Add team
+          </button>
+        </div>
+      </div>
+
+      {/* Step 3: Per-team sizes & optional quick-fill */}
+      {selected.length > 0 && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <b className="text-[13.5px] font-semibold text-ink">
+              2. Set available sizes for each team
+            </b>
+            <span className="text-[12px] text-mut">
+              Each team keeps its own sizes and jersey details.
+            </span>
+          </div>
+
+          <div className="rounded-[12px] border border-dashed border-line bg-bg/40 p-3">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[12px] font-semibold text-mut">
+                Quick fill: copy sizes to all {selected.length} selected teams
+              </span>
+              <button
+                type="button"
+                onClick={handleApplyTemplateSizes}
+                className="min-h-[32px] rounded-full px-3 py-0 text-[12px] font-semibold text-ink"
+              >
+                Apply to all
+              </button>
+            </div>
+            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+              {SZ.map((z) => (
+                <label key={z} className="m-0 text-center text-[11px] font-semibold text-mut">
+                  {z}
+                  <input
+                    type="number"
+                    min={0}
+                    step={1}
+                    inputMode="numeric"
+                    placeholder="0"
+                    aria-label={`Quick fill size ${z}`}
+                    value={templateSizes[z] ?? ''}
+                    onChange={(e) =>
+                      setTemplateSizes((prev) => ({ ...prev, [z]: e.target.value }))
+                    }
+                    className="mb-0 mt-0.5 min-h-[36px] rounded-[7px] px-0.5 py-1 text-center text-[13px] font-medium text-ink"
+                  />
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            {selected.map((item) => {
+              const existing = findMatchingProduct(products, item.name);
+              return (
+                <div
+                  key={item.key}
+                  className={`rounded-[12px] border bg-white p-3.5 ${
+                    item.noStockErr || item.invalid.size ? 'border-accent' : 'border-line'
+                  }`}
+                >
+                  <div className="mb-2.5 flex items-start justify-between gap-2">
+                    <div className="grid flex-1 grid-cols-[1.5fr_1fr] gap-2 max-[520px]:grid-cols-1">
+                      <input
+                        value={item.name}
+                        onChange={(e) => updateItem(item.key, { name: e.target.value })}
+                        placeholder="Jersey name"
+                        maxLength={60}
+                        aria-label={`${item.club} jersey name`}
+                        className="m-0 py-2 text-[13.5px] font-semibold"
+                      />
+                      <select
+                        value={item.league}
+                        onChange={(e) => updateItem(item.key, { league: e.target.value })}
+                        aria-label={`${item.club} league`}
+                        className="m-0 py-2 text-[13px]"
+                      >
+                        {availableLeagues.map((l) => (
+                          <option key={l} value={l}>
+                            {l}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeItem(item.key)}
+                      aria-label={`Remove ${item.club}`}
+                      className="z-ib grid min-h-[36px] w-[36px] flex-none place-items-center rounded-full p-0 hover:bg-ink hover:text-white"
+                    >
+                      <Icon name="x" size={14} />
+                    </button>
+                  </div>
+
+                  <div className="mb-2 flex items-center justify-between gap-2 text-[11.5px]">
+                    <span
+                      className={`rounded-full px-2 py-[1px] font-semibold ${
+                        existing ? 'bg-pill text-ink' : 'bg-accent text-white'
+                      }`}
+                    >
+                      {existing ? 'Stock update' : 'New jersey'}
+                    </span>
+                    {item.noStockErr && (
+                      <span className="font-medium text-accent">
+                        Enter stock for at least one size
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-7">
+                    {SZ.map((z) => (
+                      <label key={z} className="m-0 text-center text-[11px] font-semibold text-mut">
+                        {z}
+                        <input
+                          type="number"
+                          min={0}
+                          step={1}
+                          inputMode="numeric"
+                          placeholder="0"
+                          aria-label={`${item.name || item.club} size ${z}`}
+                          value={item.sizes[z] ?? ''}
+                          onChange={(e) => updateItemSize(item.key, z, e.target.value)}
+                          className={`mb-0 mt-0.5 min-h-[38px] rounded-[7px] px-0.5 py-1 text-center text-[13.5px] font-medium text-ink ${
+                            item.invalid.has(z) ? 'border-accent bg-[#fff3f3]' : ''
+                          }`}
+                        />
+                      </label>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <button
+        type="button"
+        onClick={handleGoReview}
+        disabled={!selected.length}
+        className="mt-2 inline-flex min-h-[52px] w-full items-center justify-center gap-2 border-ink bg-ink text-[15px] font-medium text-white hover:border-accent hover:bg-accent disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Review {selected.length ? `${selected.length} selected team${selected.length === 1 ? '' : 's'}` : 'selections'}{' '}
+        <Icon name="r" size={16} />
+      </button>
+    </div>
+  );
+}
+
 export function SupplierPage({
   db,
+  clubs,
   tab,
   onTabChange,
   onLogout,
   onSubmitUpdate,
+  onSubmitUpdatesBatch,
   onToast,
 }: SupplierPageProps) {
   const [search, setSearch] = useState('');
   const [leagueFilter, setLeagueFilter] = useState('');
   const [selectedOrder, setSelectedOrder] = useState<Order | null>(null);
+  const [addMode, setAddMode] = useState<'single' | 'bulk'>('single');
   const [newName, setNewName] = useState('');
   const [newLeague, setNewLeague] = useState('Other');
   const [newSizes, setNewSizes] = useState<Record<string, string>>({});
   const [newBad, setNewBad] = useState<Set<string>>(new Set());
+
+  const knownClubs = useMemo<KnownClub[]>(
+    () => (clubs && clubs.length ? clubs : db.clubs && db.clubs.length ? db.clubs : KNOWN),
+    [clubs, db.clubs]
+  );
+
+  const handleBatchSubmit = (entries: SupplierUpdatePayload[]) => {
+    if (onSubmitUpdatesBatch) {
+      onSubmitUpdatesBatch(entries);
+    } else {
+      entries.forEach((e) => onSubmitUpdate(e));
+    }
+  };
 
   const list = useMemo(
     () =>
@@ -407,64 +1075,107 @@ export function SupplierPage({
       )}
 
       {tab === 'Add new jersey' && (
-        <div className="mx-auto mb-3 max-w-[560px] rounded-[16px] border border-line bg-white p-6">
-          <h2 className="mb-1 text-[20px] font-semibold">Add a new jersey</h2>
-          <p className="mb-4 text-[13px] text-mut">
-            Send a jersey that isn&apos;t in the catalog yet with its starting stock per size.
-          </p>
-          <label>
-            Jersey name
-            <input
-              maxLength={60}
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') handleAddNew();
-              }}
-              placeholder="e.g. Inter Miami Home 2026/27"
-              autoComplete="off"
-            />
-          </label>
-          <label>
-            League
-            <select value={newLeague} onChange={(e) => setNewLeague(e.target.value)}>
-              {[...LEAGUES, 'Other'].map((l) => (
-                <option key={l}>{l}</option>
-              ))}
-            </select>
-          </label>
-          <label>Stock for each size</label>
-          <div className="mb-2 mt-2 grid grid-cols-4 gap-2 sm:grid-cols-7">
-            {SZ.map((z) => (
-              <label
-                key={z}
-                className="m-0 text-center text-[12px] font-semibold text-mut"
+        <div
+          className={`mx-auto mb-3 rounded-[16px] border border-line bg-white p-6 max-[520px]:p-4 ${
+            addMode === 'bulk' ? 'max-w-[780px]' : 'max-w-[560px]'
+          }`}
+        >
+          <div className="mb-4 flex justify-center">
+            <div className="inline-flex rounded-full border border-line bg-bg p-1">
+              <button
+                type="button"
+                onClick={() => setAddMode('single')}
+                className={`min-h-[36px] rounded-full border-0 px-4 py-1 text-[13px] font-medium ${
+                  addMode === 'single'
+                    ? 'z-on'
+                    : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
+                }`}
               >
-                {z}
+                Single jersey
+              </button>
+              <button
+                type="button"
+                onClick={() => setAddMode('bulk')}
+                className={`min-h-[36px] rounded-full border-0 px-4 py-1 text-[13px] font-medium ${
+                  addMode === 'bulk'
+                    ? 'z-on'
+                    : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
+                }`}
+              >
+                Bulk add teams
+              </button>
+            </div>
+          </div>
+
+          {addMode === 'bulk' ? (
+            <BulkAddTeamsPanel
+              products={db.p}
+              clubs={knownClubs}
+              onSubmitBatch={handleBatchSubmit}
+              onDone={() => onTabChange('History')}
+              onToast={onToast}
+            />
+          ) : (
+            <>
+              <h2 className="mb-1 text-[20px] font-semibold">Add a new jersey</h2>
+              <p className="mb-4 text-[13px] text-mut">
+                Send a jersey that isn&apos;t in the catalog yet with its starting stock per size.
+              </p>
+              <label>
+                Jersey name
                 <input
-                  type="number"
-                  min={0}
-                  step={1}
-                  inputMode="numeric"
-                  placeholder="0"
-                  value={newSizes[z] ?? ''}
-                  onChange={(e) =>
-                    setNewSizes((prev) => ({ ...prev, [z]: e.target.value }))
-                  }
-                  className={`mb-0 mt-1 px-[2px] py-[10px] text-center text-[16px] font-medium text-ink ${
-                    newBad.has(z) ? 'border-accent bg-[#fff3f3]' : ''
-                  }`}
+                  maxLength={60}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleAddNew();
+                  }}
+                  placeholder="e.g. Inter Miami Home 2026/27"
+                  autoComplete="off"
                 />
               </label>
-            ))}
-          </div>
-          <button
-            type="button"
-            onClick={handleAddNew}
-            className="mt-4 inline-flex min-h-[54px] w-full items-center justify-center gap-2 border-ink bg-ink text-[16px] font-medium text-white hover:bg-black"
-          >
-            <Icon name="ok" size={18} /> Add jersey
-          </button>
+              <label>
+                League
+                <select value={newLeague} onChange={(e) => setNewLeague(e.target.value)}>
+                  {[...LEAGUES, 'Other'].map((l) => (
+                    <option key={l}>{l}</option>
+                  ))}
+                </select>
+              </label>
+              <label>Stock for each size</label>
+              <div className="mb-2 mt-2 grid grid-cols-4 gap-2 sm:grid-cols-7">
+                {SZ.map((z) => (
+                  <label
+                    key={z}
+                    className="m-0 text-center text-[12px] font-semibold text-mut"
+                  >
+                    {z}
+                    <input
+                      type="number"
+                      min={0}
+                      step={1}
+                      inputMode="numeric"
+                      placeholder="0"
+                      value={newSizes[z] ?? ''}
+                      onChange={(e) =>
+                        setNewSizes((prev) => ({ ...prev, [z]: e.target.value }))
+                      }
+                      className={`mb-0 mt-1 px-[2px] py-[10px] text-center text-[16px] font-medium text-ink ${
+                        newBad.has(z) ? 'border-accent bg-[#fff3f3]' : ''
+                      }`}
+                    />
+                  </label>
+                ))}
+              </div>
+              <button
+                type="button"
+                onClick={handleAddNew}
+                className="mt-4 inline-flex min-h-[54px] w-full items-center justify-center gap-2 border-ink bg-ink text-[16px] font-medium text-white hover:bg-black"
+              >
+                <Icon name="ok" size={18} /> Add jersey
+              </button>
+            </>
+          )}
         </div>
       )}
 

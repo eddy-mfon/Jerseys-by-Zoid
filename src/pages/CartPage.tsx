@@ -6,7 +6,11 @@ import { CartLineJerseyPreview } from '../components/SupplierDeliveryCardModal';
 import { STATES } from '../data/catalog';
 import { DELIVERY_CONFIG } from '../data/deliveryConfig';
 import { formatTerminalLabel } from '../data/terminals';
-import { generateCardImg } from '../lib/cardImg';
+import {
+  generateCardBackImg,
+  generateCardImg,
+  generateDoubleSidedCardImg,
+} from '../lib/cardImg';
 import {
   areasOf,
   calculateDeliveryFee,
@@ -17,9 +21,13 @@ import {
   zCity,
 } from '../lib/delivery';
 import { money, sizes } from '../lib/format';
+import { kit } from '../lib/kits';
 import {
+  buildCustomizationSummaryLines,
   buildWhatsAppUrl,
+  canShareFiles,
   cleanWaPhone,
+  dataUrlToPngFile,
   downloadPngDataUrl,
   generateOrderNumber,
 } from '../lib/order';
@@ -29,6 +37,7 @@ import {
   linePrice,
   lineProductTotal,
   lineText,
+  nn,
   unitPriceForLine,
 } from '../lib/pricing';
 import type {
@@ -84,20 +93,37 @@ function DeliveryCardView({
   const { no, snap, d, productTotal, customTotal, fee, total, text } = order;
   const num = cleanWaPhone(settings.phone);
   const isPreOrder = snap.some((c) => Boolean(c.pre));
+  const customItems = snap.filter((c) => Boolean(c.x));
+  const plainItems = snap.filter((c) => !c.x);
   const waMessage = `Hi zoid, I'd like to place this ${isPreOrder ? 'pre-order' : 'order'}:\n\n${text}`;
-  // Direct wa.me link (never navigator.share) so phones, tablets & desktops open WhatsApp or WhatsApp Web directly.
+  // Direct wa.me link (never navigator.share alone) so phones, tablets & desktops open WhatsApp or WhatsApp Web directly.
   const waUrl = buildWhatsAppUrl(settings.phone, waMessage);
+  const [cardSide, setCardSide] = useState<'front' | 'back'>('front');
   const [cardUrl, setCardUrl] = useState('');
+  const [cardBackUrl, setCardBackUrl] = useState('');
+  const [combinedCardUrl, setCombinedCardUrl] = useState('');
   const [showModal, setShowModal] = useState(false);
 
   const getP = (c: CartLine) => products.find((p) => p.id === c.id)!;
 
   useEffect(() => {
     let active = true;
-    generateCardImg(no, snap, d, fee, total, products, settings, sections)
-      .then((u) => {
+    const destination = destOf(d);
+    const modeLabel = modeName(d);
+    Promise.all([
+      generateCardImg(no, snap, d, fee, total, products, settings, sections),
+      generateCardBackImg(no, snap, destination, products, modeLabel),
+    ])
+      .then(async ([front, back]) => {
         if (!active) return;
-        setCardUrl(u);
+        setCardUrl(front);
+        setCardBackUrl(back);
+        try {
+          const combined = await generateDoubleSidedCardImg(front, back);
+          if (active) setCombinedCardUrl(combined);
+        } catch {
+          // ignore merge error; front & back PNGs are still ready
+        }
       })
       .catch(() => {
         // ignore canvas error
@@ -107,22 +133,76 @@ function DeliveryCardView({
     };
   }, [no, snap, d, fee, total, products, settings, sections]);
 
-  const downloadDataUrl = (u: string) => {
-    downloadPngDataUrl(u, `zoid-delivery-card-${no}.png`);
+  const downloadDataUrl = (u: string, filename = `zoid-delivery-card-${no}.png`) => {
+    downloadPngDataUrl(u, filename);
   };
 
-  const ensureImg = async () => {
-    if (cardUrl) return cardUrl;
-    const u = await generateCardImg(no, snap, d, fee, total, products, settings, sections);
-    setCardUrl(u);
-    return u;
+  const ensureCards = async () => {
+    const front =
+      cardUrl || (await generateCardImg(no, snap, d, fee, total, products, settings, sections));
+    if (!cardUrl) setCardUrl(front);
+    const back =
+      cardBackUrl || (await generateCardBackImg(no, snap, destOf(d), products, modeName(d)));
+    if (!cardBackUrl) setCardBackUrl(back);
+    const combined = combinedCardUrl || (await generateDoubleSidedCardImg(front, back));
+    if (!combinedCardUrl) setCombinedCardUrl(combined);
+    return { front, back, combined };
   };
 
   const handleDownload = async () => {
     try {
-      downloadDataUrl(await ensureImg());
+      const { front, combined } = await ensureCards();
+      downloadDataUrl(
+        customItems.length ? combined : front,
+        `zoid-delivery-card-${no}.png`
+      );
     } catch {
       onToast('Could not create the card image.');
+    }
+  };
+
+  const handleDownloadFront = async () => {
+    try {
+      const { front } = await ensureCards();
+      downloadDataUrl(front, `zoid-delivery-card-front-${no}.png`);
+    } catch {
+      onToast('Could not create the front card image.');
+    }
+  };
+
+  const handleDownloadBack = async () => {
+    try {
+      const { back } = await ensureCards();
+      downloadDataUrl(back, `zoid-customization-back-${no}.png`);
+    } catch {
+      onToast('Could not create the customization card image.');
+    }
+  };
+
+  const handleShareCard = async () => {
+    try {
+      const { front, back, combined } = await ensureCards();
+      const files = [
+        dataUrlToPngFile(front, `zoid-delivery-card-${no}.png`),
+        ...(customItems.length
+          ? [dataUrlToPngFile(back, `zoid-customization-back-${no}.png`)]
+          : []),
+      ].filter((f): f is File => Boolean(f));
+      if (canShareFiles(files)) {
+        await navigator.share({
+          files,
+          title: `zoid order ${no}`,
+          text: waMessage,
+        });
+        onToast('Shared your delivery card, customization details, and order message.');
+      } else {
+        downloadDataUrl(customItems.length ? combined : front);
+        onToast('Delivery card downloaded — attach it in your WhatsApp chat with us.');
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        onToast('Could not open share sheet. Use Continue to WhatsApp and attach the card PNG.');
+      }
     }
   };
 
@@ -141,12 +221,50 @@ function DeliveryCardView({
         Your order is ready
       </h1>
       <p className="mx-auto max-w-[30em] text-mut">
-        Check the details below, then send the order to us on WhatsApp.
+        Check both sides of your delivery card below, then send your order to us on WhatsApp.
       </p>
       <hr className="my-[26px] border-0 border-t-2 border-dashed border-[#9f9a8c]" />
 
-      {/* Delivery card: LOGO ONLY (never paired with "zoid" text) */}
-      <article className="mx-auto grid max-w-[860px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-7 rounded-[20px] border border-line bg-white p-5 text-left max-[700px]:grid-cols-1 max-[700px]:gap-5 max-[420px]:p-4">
+      {/* Front / Back (Customization) card switcher */}
+      <div className="mb-4 flex justify-center">
+        <div className="inline-flex rounded-full border border-line bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setCardSide('front')}
+            className={`min-h-[38px] rounded-full border-0 px-4 py-1 text-[13px] font-medium ${
+              cardSide === 'front'
+                ? 'z-on'
+                : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
+            }`}
+          >
+            Front · Delivery card
+          </button>
+          <button
+            type="button"
+            onClick={() => setCardSide('back')}
+            className={`min-h-[38px] rounded-full border-0 px-4 py-1 text-[13px] font-medium ${
+              cardSide === 'back'
+                ? 'z-on'
+                : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
+            }`}
+          >
+            Back · Customization
+            {customItems.length > 0 && (
+              <i
+                className={`ml-1.5 inline-grid h-[18px] min-w-[18px] place-items-center rounded-full px-1 text-[10.5px] not-italic ${
+                  cardSide === 'back' ? 'bg-white text-ink' : 'bg-accent text-white'
+                }`}
+              >
+                {customItems.length}
+              </i>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {cardSide === 'front' ? (
+        /* Delivery card (Front): LOGO ONLY (never paired with "zoid" text) */
+        <article className="mx-auto grid max-w-[860px] grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)] gap-7 rounded-[20px] border border-line bg-white p-5 text-left max-[700px]:grid-cols-1 max-[700px]:gap-5 max-[420px]:p-4">
         <div
           className={`grid aspect-square gap-2 self-start max-[700px]:aspect-auto max-[700px]:h-[min(80vw,340px)] ${gridCls}`}
         >
@@ -263,6 +381,95 @@ function DeliveryCardView({
           </div>
         </div>
       </article>
+      ) : (
+        /* Reverse side (Back): Customization sampling & details */
+        <article className="mx-auto max-w-[860px] rounded-[20px] border border-line bg-white p-5 text-left max-[420px]:p-4">
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-3 border-b-2 border-dashed border-line pb-3">
+            <ZoidLogoMark className="h-[34px] w-auto flex-none text-ink" />
+            <div className="text-right">
+              <span className="block text-[10.5px] font-bold uppercase tracking-[0.08em] text-mut">
+                Back · Customization
+              </span>
+              <span className="inline-block rounded-full bg-pill px-3 py-0.5 text-[12px] font-semibold">
+                Order {no}
+              </span>
+            </div>
+          </div>
+
+          <div className="mb-4 rounded-[12px] bg-bg px-3.5 py-2.5">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.05em] text-mut">
+              {d.m === 'pick' ? 'Pickup at' : 'Deliver to'}
+            </span>
+            <b className="block break-words text-[14px] font-semibold text-ink">
+              {destOf(d)} · {modeName(d)}
+            </b>
+          </div>
+
+          {customItems.length ? (
+            <ul className="grid list-none gap-3 p-0">
+              {customItems.map((c, i) => {
+                const p = getP(c);
+                const [nm, num] = nn(c);
+                const printKit = p ? kit(p) : { c: '#ffffff', f: 'Oswald', l: 'club style' };
+                return (
+                  <li
+                    key={`back-${c.id}-${c.size}-${i}`}
+                    className="grid grid-cols-[150px_1fr] items-center gap-4 rounded-[14px] border border-line p-3 max-[520px]:grid-cols-1"
+                  >
+                    <CartLineJerseyPreview
+                      line={c}
+                      product={p}
+                      forceBack
+                      className="!aspect-square !w-full !rounded-[10px] border border-line !p-1.5"
+                    />
+                    <div className="min-w-0">
+                      <b className="block break-words text-[17px] font-semibold text-ink">
+                        {p ? p.n : c.name || `Jersey #${c.id}`}
+                      </b>
+                      <p className="mt-0.5 text-[13px] text-mut">
+                        Size {c.size} · Qty {c.qty}
+                        {Boolean(c.pre) ? ' · Pre-order' : ''}
+                      </p>
+                      <div className="mt-3 rounded-[10px] bg-[#fff3f3] px-3.5 py-2.5">
+                        <span className="block text-[10.5px] font-bold uppercase tracking-[0.06em] text-accent">
+                          Custom print sampling
+                        </span>
+                        <b className="block break-words text-[19px] font-bold text-ink">
+                          {[nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join(' ') ||
+                            c.x}
+                        </b>
+                        <span className="block text-[12px] text-mut">
+                          Style: {printKit.l} · {printKit.f}
+                        </span>
+                      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="rounded-[12px] bg-bg px-4 py-8 text-center text-[14px] text-mut">
+              No custom print requested for this order.
+            </div>
+          )}
+
+          {plainItems.length > 0 && (
+            <div className="mt-4 border-t border-dashed border-line pt-3 text-[13px] text-mut">
+              <b className="mb-1 block text-[11px] uppercase tracking-[0.05em]">
+                No custom print on:
+              </b>
+              {plainItems.map((c, i) => {
+                const p = getP(c);
+                return (
+                  <span key={`plain-${c.id}-${i}`} className="block text-ink">
+                    • {p ? p.n : c.name || `Jersey #${c.id}`} — Size {c.size}, Qty {c.qty}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </article>
+      )}
 
       <hr className="my-[26px] border-0 border-t-2 border-dashed border-[#9f9a8c]" />
       <div className="mt-0 flex flex-wrap items-center justify-center gap-[10px]">
@@ -280,16 +487,43 @@ function DeliveryCardView({
         </a>
         <button
           type="button"
+          onClick={handleShareCard}
+          className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] border-ink bg-white px-[20px] font-semibold"
+        >
+          <Icon name="wa" size={18} /> Share card + text
+        </button>
+        <button
+          type="button"
           onClick={handleDownload}
           className="inline-flex min-h-[58px] items-center gap-[10px] rounded-[14px] px-[22px] font-semibold"
         >
-          <Icon name="dn" size={18} /> Download delivery card
+          <Icon name="dn" size={18} />{' '}
+          {customItems.length ? 'Download card (front + back)' : 'Download delivery card'}
         </button>
       </div>
+      {customItems.length > 0 && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-[12px]">
+          <button
+            type="button"
+            onClick={handleDownloadFront}
+            className="min-h-[34px] rounded-full bg-white px-3.5 py-0 text-[12px] font-medium"
+          >
+            Front only (delivery)
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadBack}
+            className="min-h-[34px] rounded-full bg-white px-3.5 py-0 text-[12px] font-medium"
+          >
+            Back only (customization)
+          </button>
+        </div>
+      )}
       <p className="mx-auto mt-[14px] max-w-[44em] text-[13px] text-mut">
-        Tapping <b>Continue to WhatsApp</b> opens WhatsApp directly with your full order details
-        pre-filled (or lets you install WhatsApp or use WhatsApp Web if not installed). You can also
-        download your delivery card image above to attach in chat.
+        Tapping <b>Continue to WhatsApp</b> opens WhatsApp directly with your written delivery &amp;
+        customization details pre-filled. Tap <b>Share card + text</b> on supported phones to
+        attach the delivery card &amp; customization back image automatically, or download the card
+        above to attach in chat.
       </p>
 
       {showModal && (
@@ -399,15 +633,17 @@ export function CartPage({
     year: 'numeric',
   });
 
+  const getDeliveryArgs = (mode: DeliveryMode | '') => ({
+    state: draft.st || '',
+    mode,
+    area: draft.ar,
+    university: draft.dt === 'uni' ? draft.un : undefined,
+    address: draft.dt === 'addr' ? draft.ad : undefined,
+  });
+
   const feeResult =
     draft.opt && draft.opt !== 'enq' && draft.st
-      ? calculateDeliveryFee({
-          state: draft.st,
-          mode: draft.opt,
-          area: draft.ar,
-          university: draft.un,
-          address: draft.dt === 'addr' ? draft.ad : undefined,
-        })
+      ? calculateDeliveryFee(getDeliveryArgs(draft.opt))
       : { fee: 0, basis: 'fallback' as const, distanceKm: null };
 
   const fee = feeResult.fee;
@@ -486,22 +722,19 @@ export function CartPage({
       ad: draft.dt === 'uni' ? '' : draft.ad,
     };
 
-    const finalCalc = calculateDeliveryFee({
-      state: draft.st,
-      mode: d.m || '',
-      area: draft.ar,
-      university: draft.un,
-      address: draft.dt === 'addr' ? draft.ad : undefined,
-    });
+    const finalCalc = calculateDeliveryFee(getDeliveryArgs(d.m || ''));
     const finalTotals = calculateOrderTotals(visibleCart, products, settings, finalCalc.fee, sections);
     const no = generateOrderNumber();
 
     const hasPreOrder = visibleCart.some((c) => Boolean(c.pre));
+    const customSummaryLines = buildCustomizationSummaryLines(visibleCart, products);
     const linesSummary = [
       `zoid order ${no}${hasPreOrder ? ' [PRE-ORDER]' : ''}`,
       '',
+      'Items:',
       ...visibleCart.map((c) => lineText(c, products, settings, sections)),
       '',
+      'Delivery details:',
       `Name: ${d.n}`,
       `Phone: ${d.ph}`,
       `Email: ${d.em}`,
@@ -512,12 +745,18 @@ export function CartPage({
       `${d.m === 'pick' ? 'Pickup at' : 'Deliver to'}: ${destOf(d)}`,
       ...(d.nt && d.m === 'pick' ? [`Pickup note: ${d.nt}`] : []),
       '',
+      'Customization details (back of card):',
+      ...customSummaryLines,
+      '',
+      'Order totals:',
       `Product price: ${money(finalTotals.productTotal)}`,
       ...(finalTotals.customTotal > 0
         ? [`Customisation fee: ${money(finalTotals.customTotal)}`]
         : []),
       `${d.m === 'pick' ? 'Pickup' : modeName(d)} fee: ${money(finalTotals.deliveryFee)}`,
       `Total: ${money(finalTotals.total)}`,
+      '',
+      'Delivery card (front) & customization card (back) accompany this order.',
     ];
 
     const text = linesSummary.join('\n');
@@ -541,13 +780,7 @@ export function CartPage({
   const renderDeliveryBody = (mode: DeliveryMode) => {
     const z = draft.st ? stZ(draft.st) : 'O';
     const areaList = draft.st ? areasOf(z, draft.st) : [];
-    const currentCalc = calculateDeliveryFee({
-      state: draft.st || '',
-      mode,
-      area: draft.ar,
-      university: draft.un,
-      address: draft.dt === 'addr' ? draft.ad : undefined,
-    });
+    const currentCalc = calculateDeliveryFee(getDeliveryArgs(mode));
 
     const isCapitalZone = mode === 'door' && z === 'O';
 
@@ -661,11 +894,49 @@ export function CartPage({
                 ))}
               </datalist>
             </label>
-            {mode === 'door' && (
-              <p className="mt-1 rounded-[10px] bg-bg px-3 py-2 text-[13px] text-mut" role="status">
-                Delivery fee: <b className="text-ink">{money(currentCalc.fee)}</b>
-              </p>
-            )}
+            {mode === 'door' ? (
+              <div
+                className="mt-1 rounded-[10px] bg-bg px-3 py-2.5 text-[13px] text-mut"
+                role="status"
+                aria-live="polite"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span>
+                    {currentCalc.matchedLocation
+                      ? `Delivery fee (${currentCalc.matchedLocation})`
+                      : currentCalc.basis === 'fallback'
+                        ? 'Estimated delivery fee'
+                        : 'Delivery fee'}
+                  </span>
+                  <b className="whitespace-nowrap text-[14px] text-ink">
+                    {money(currentCalc.fee)}
+                  </b>
+                </div>
+                {currentCalc.basis === 'fallback' && (
+                  <small className="mt-0.5 block text-[11.5px] text-mut">
+                    Enter your nearest area or street above to update the exact delivery fee for
+                    your location.
+                  </small>
+                )}
+                {currentCalc.basis === 'capital' && !currentCalc.matchedTown && (
+                  <small className="mt-0.5 block text-[11.5px] text-mut">
+                    Standard capital rate shown. Enter your city or town above to check the rate
+                    for your destination.
+                  </small>
+                )}
+              </div>
+            ) : mode === 'exp' ? (
+              <div
+                className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-bg px-3 py-2.5 text-[13px] text-mut"
+                role="status"
+                aria-live="polite"
+              >
+                <span>Express delivery fee ({draft.st})</span>
+                <b className="whitespace-nowrap text-[14px] text-ink">
+                  {money(currentCalc.fee)}
+                </b>
+              </div>
+            ) : null}
           </>
         )}
       </div>
@@ -774,6 +1045,20 @@ export function CartPage({
             autoComplete="off"
           />
         </label>
+        {draft.tm && (
+          <div
+            className="mt-1 flex flex-wrap items-center justify-between gap-2 rounded-[10px] bg-bg px-3 py-2.5 text-[13px] text-mut"
+            role="status"
+            aria-live="polite"
+          >
+            <span className="min-w-0 truncate">
+              Pickup fee ({draft.tm})
+            </span>
+            <b className="whitespace-nowrap text-[14px] text-ink">
+              {money(DELIVERY_CONFIG.flat.pickupFee)}
+            </b>
+          </div>
+        )}
       </div>
     );
   };
@@ -970,11 +1255,14 @@ export function CartPage({
                 value={draft.st || ''}
                 onChange={(e) => {
                   const st = e.target.value;
-                  // Never auto-select delivery mode or pickup state — let the customer choose explicitly.
+                  // Never auto-select delivery mode or pickup state — clear stale location fields from other states.
                   update({
                     st,
                     opt: '',
                     dt: '',
+                    un: '',
+                    hs: '',
+                    ad: '',
                     tm: '',
                     pt: '',
                     ar: '',
@@ -1019,15 +1307,7 @@ export function CartPage({
                   'door',
                   'Straight to your doorstep',
                   'Direct delivery to your doorstep',
-                  money(
-                    calculateDeliveryFee({
-                      state: draft.st,
-                      mode: 'door',
-                      area: draft.ar,
-                      university: draft.un,
-                      address: draft.dt === 'addr' ? draft.ad : undefined,
-                    }).fee
-                  ),
+                  money(calculateDeliveryFee(getDeliveryArgs('door')).fee),
                   renderDeliveryBody('door')
                 )}
                 {renderOpt(
@@ -1163,12 +1443,22 @@ export function CartPage({
               </div>
             )}
             <div className="flex justify-between gap-2 py-[5px] font-mono text-[13px] text-mut">
-              <span>
+              <span className="min-w-0">
                 {draft.opt === 'exp'
                   ? 'Express delivery'
                   : draft.opt === 'pick'
                     ? 'Pickup'
                     : 'Delivery'}
+                {draft.opt === 'door' && feeResult.matchedLocation && (
+                  <small className="block truncate font-sans text-[11px] text-mut">
+                    {feeResult.matchedLocation}
+                  </small>
+                )}
+                {draft.opt === 'door' && feeResult.basis === 'fallback' && (
+                  <small className="block font-sans text-[11px] text-accent">
+                    Enter area for exact fee
+                  </small>
+                )}
               </span>
               <b className="whitespace-nowrap font-semibold text-ink">
                 {draft.opt && draft.opt !== 'enq' ? money(fee) : 'Choose an option'}

@@ -434,42 +434,61 @@ export function App() {
     setDb((prev) => ({ ...prev, clubs: nextClubs }));
   }, []);
 
+  const handleSubmitSupplierUpdatesBatch = useCallback(
+    (
+      entries: Array<{
+        kind: 'update' | 'new';
+        pid?: number;
+        name: string;
+        league: string;
+        sizes: Record<string, number>;
+      }>
+    ) => {
+      if (!entries.length) return;
+      setDb((prev) => {
+        const incomingKeys = entries.map((e) => ({
+          pid: e.pid,
+          coreName: core(e.name),
+        }));
+        const filtered = prev.u.filter(
+          (u) =>
+            !(
+              u.st === 'Pending' &&
+              incomingKeys.some((k) =>
+                k.pid != null ? u.pid === k.pid : core(u.name) === k.coreName
+              )
+            )
+        );
+        const now = Date.now();
+        const maxId = prev.u.reduce((m, u) => Math.max(m, u.id || 0), 0);
+        const baseId = Math.max(now, maxId + 1);
+        const created: StockUpdate[] = entries.map((e, idx) => ({
+          id: baseId + idx,
+          k: e.kind,
+          pid: e.pid,
+          name: e.name,
+          league: e.league,
+          sizes: { ...e.sizes },
+          st: 'Pending',
+          at: now,
+        }));
+        return { ...prev, u: [...created.reverse(), ...filtered] };
+      });
+    },
+    []
+  );
+
   const handleSubmitSupplierUpdate = useCallback(
-    ({
-      kind,
-      pid,
-      name,
-      league: lg,
-      sizes,
-    }: {
+    (entry: {
       kind: 'update' | 'new';
       pid?: number;
       name: string;
       league: string;
       sizes: Record<string, number>;
     }) => {
-      setDb((prev) => {
-        const filtered = prev.u.filter(
-          (u) =>
-            !(
-              u.st === 'Pending' &&
-              (pid != null ? u.pid === pid : core(u.name) === core(name))
-            )
-        );
-        const entry: StockUpdate = {
-          id: Date.now(),
-          k: kind,
-          pid,
-          name,
-          league: lg,
-          sizes,
-          st: 'Pending',
-          at: Date.now(),
-        };
-        return { ...prev, u: [entry, ...filtered] };
-      });
+      handleSubmitSupplierUpdatesBatch([entry]);
     },
-    []
+    [handleSubmitSupplierUpdatesBatch]
   );
 
   const cartCount = useMemo(() => cart.reduce((a, c) => a + c.qty, 0), [cart]);
@@ -572,10 +591,12 @@ export function App() {
       return role === 'supplier' ? (
         <SupplierPage
           db={db}
+          clubs={clubs}
           tab={supplierTab}
           onTabChange={setSupplierTab}
           onLogout={handleLogout}
           onSubmitUpdate={handleSubmitSupplierUpdate}
+          onSubmitUpdatesBatch={handleSubmitSupplierUpdatesBatch}
           onToast={showToast}
         />
       ) : (

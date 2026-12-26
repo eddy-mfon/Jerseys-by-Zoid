@@ -7,13 +7,19 @@ import {
 } from './JerseyBackPrint';
 import { Modal } from './Modal';
 import { Pic } from './Pic';
-import { generateSupplierCardImg } from '../lib/cardImg';
+import {
+  generateCardBackImg,
+  generateDoubleSidedCardImg,
+  generateSupplierCardImg,
+} from '../lib/cardImg';
 import { ago, imgSrc } from '../lib/format';
 import { kit } from '../lib/kits';
 import {
   buildSupplierWhatsAppText,
   buildWhatsAppUrl,
+  canShareFiles,
   cleanWaPhone,
+  dataUrlToPngFile,
   downloadPngDataUrl,
 } from '../lib/order';
 import { nn } from '../lib/pricing';
@@ -34,12 +40,14 @@ export function CartLineJerseyPreview({
   product,
   className = '',
   eager = false,
+  forceBack = false,
   children,
 }: {
   line: CartLine;
   product?: Product;
   className?: string;
   eager?: boolean;
+  forceBack?: boolean;
   children?: React.ReactNode;
 }) {
   const [nm, num] = nn(line);
@@ -47,10 +55,10 @@ export function CartLineJerseyPreview({
   const backUrl = product ? imgSrc(product, 1) : '';
   const frontUrl = product ? imgSrc(product, 0) : '';
   const imgIndex = custom && backUrl ? 1 : 0;
-  const siteUrl = custom && backUrl ? backUrl : frontUrl;
+  const siteUrl = custom && backUrl ? backUrl : forceBack && custom ? '' : frontUrl;
   const canOverlayBackPrint = custom && (Boolean(line.customImg) || Boolean(backUrl));
   const hasUpload = Boolean(line.customImg);
-  const useSilhouette = !hasUpload && !siteUrl && custom;
+  const useSilhouette = !hasUpload && (!siteUrl || (forceBack && !backUrl)) && custom;
   const printKit = product ? kit(product) : { c: '#ffffff', f: 'Oswald', l: 'club style' };
 
   if (hasUpload) {
@@ -209,8 +217,13 @@ export function SupplierDeliveryCardContent({
   adminDispatch?: AdminSupplierDispatchProps;
 }) {
   const items = order.items || [];
+  const customItems = items.filter((c) => Boolean(c.x));
+  const plainItems = items.filter((c) => !c.x);
   const isPreOrder = Boolean(order.pre) || items.some((c) => Boolean(c.pre));
+  const [cardSide, setCardSide] = useState<'front' | 'back'>('front');
   const [pngUrl, setPngUrl] = useState('');
+  const [backPngUrl, setBackPngUrl] = useState('');
+  const [combinedPngUrl, setCombinedPngUrl] = useState('');
 
   const supplierText = useMemo(
     () => buildSupplierWhatsAppText(order, products),
@@ -219,10 +232,20 @@ export function SupplierDeliveryCardContent({
 
   useEffect(() => {
     let active = true;
-    generateSupplierCardImg(order.no, items, order.destination || '', products, order.mode)
-      .then((url) => {
+    Promise.all([
+      generateSupplierCardImg(order.no, items, order.destination || '', products, order.mode),
+      generateCardBackImg(order.no, items, order.destination || '', products, order.mode),
+    ])
+      .then(async ([frontUrl, backUrl]) => {
         if (!active) return;
-        setPngUrl(url);
+        setPngUrl(frontUrl);
+        setBackPngUrl(backUrl);
+        try {
+          const combined = await generateDoubleSidedCardImg(frontUrl, backUrl);
+          if (active) setCombinedPngUrl(combined);
+        } catch {
+          // ignore merge error; individual PNGs are still ready
+        }
       })
       .catch(() => {
         // ignore canvas error
@@ -232,32 +255,82 @@ export function SupplierDeliveryCardContent({
     };
   }, [order.no, items, order.destination, order.mode, products]);
 
-  const ensureCard = async () => {
-    if (pngUrl) return pngUrl;
-    const url = await generateSupplierCardImg(
-      order.no,
-      items,
-      order.destination || '',
-      products,
-      order.mode
-    );
-    setPngUrl(url);
-    return url;
+  const ensureCards = async () => {
+    const front =
+      pngUrl ||
+      (await generateSupplierCardImg(
+        order.no,
+        items,
+        order.destination || '',
+        products,
+        order.mode
+      ));
+    if (!pngUrl) setPngUrl(front);
+    const back =
+      backPngUrl ||
+      (await generateCardBackImg(order.no, items, order.destination || '', products, order.mode));
+    if (!backPngUrl) setBackPngUrl(back);
+    const combined = combinedPngUrl || (await generateDoubleSidedCardImg(front, back));
+    if (!combinedPngUrl) setCombinedPngUrl(combined);
+    return { front, back, combined };
   };
 
-  const handleDownload = async () => {
+  const handleDownloadCombined = async () => {
     try {
-      const url = await ensureCard();
-      downloadPngDataUrl(url, `zoid-supplier-card-${order.no}.png`);
+      const { combined } = await ensureCards();
+      downloadPngDataUrl(combined, `zoid-supplier-card-${order.no}.png`);
     } catch {
       onToast('Could not create supplier delivery card image.');
+    }
+  };
+
+  const handleDownloadFront = async () => {
+    try {
+      const { front } = await ensureCards();
+      downloadPngDataUrl(front, `zoid-supplier-front-${order.no}.png`);
+    } catch {
+      onToast('Could not create front card image.');
+    }
+  };
+
+  const handleDownloadBack = async () => {
+    try {
+      const { back } = await ensureCards();
+      downloadPngDataUrl(back, `zoid-supplier-back-custom-${order.no}.png`);
+    } catch {
+      onToast('Could not create customization card image.');
+    }
+  };
+
+  const handleShareCards = async () => {
+    try {
+      const { front, back } = await ensureCards();
+      const files = [
+        dataUrlToPngFile(front, `zoid-supplier-delivery-${order.no}.png`),
+        dataUrlToPngFile(back, `zoid-supplier-customization-${order.no}.png`),
+      ].filter((f): f is File => Boolean(f));
+      if (canShareFiles(files)) {
+        await navigator.share({
+          files,
+          title: `zoid dispatch ${order.no}`,
+          text: supplierText,
+        });
+        onToast('Shared delivery card, customization back, and details.');
+      } else {
+        downloadPngDataUrl(await ensureCards().then((c) => c.combined), `zoid-supplier-card-${order.no}.png`);
+        onToast('Card image downloaded — attach it in your WhatsApp chat with the supplier.');
+      }
+    } catch (err) {
+      if ((err as { name?: string })?.name !== 'AbortError') {
+        onToast('Could not open share sheet. Download the card image to attach it manually.');
+      }
     }
   };
 
   const handleSendToSupplier = (supplier: 'lagos' | 'ph') => {
     adminDispatch?.onMarkSent?.(supplier);
     onToast(
-      `Opened ${supplier === 'lagos' ? 'Lagos' : 'Port Harcourt'} WhatsApp chat. Download the card PNG if you also want to attach it.`
+      `Opened ${supplier === 'lagos' ? 'Lagos' : 'Port Harcourt'} WhatsApp chat. Attach the downloaded front + back dispatch card if needed.`
     );
   };
 
@@ -274,96 +347,219 @@ export function SupplierDeliveryCardContent({
 
   return (
     <div className="space-y-4">
-      <div className="rounded-[16px] border border-line bg-white p-4">
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b-2 border-dashed border-line pb-3">
-          <ZoidLogoMark className="h-[30px] w-auto text-ink" />
-          <div className="text-right">
-            <div className="flex items-center justify-end gap-1.5">
-              {isPreOrder && (
-                <span className="rounded-full bg-accent px-2 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-white">
-                  Pre-order
+      {/* Front / Back (Customization) card switcher */}
+      <div className="flex justify-center">
+        <div className="inline-flex rounded-full border border-line bg-white p-1">
+          <button
+            type="button"
+            onClick={() => setCardSide('front')}
+            className={`min-h-[34px] rounded-full border-0 px-3.5 py-1 text-[12.5px] font-medium ${
+              cardSide === 'front'
+                ? 'z-on'
+                : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
+            }`}
+          >
+            Front · Delivery
+          </button>
+          <button
+            type="button"
+            onClick={() => setCardSide('back')}
+            className={`min-h-[34px] rounded-full border-0 px-3.5 py-1 text-[12.5px] font-medium ${
+              cardSide === 'back'
+                ? 'z-on'
+                : 'bg-transparent text-mut hover:bg-pill hover:shadow-none'
+            }`}
+          >
+            Back · Customization
+            {customItems.length > 0 && (
+              <i
+                className={`ml-1.5 inline-grid h-[17px] min-w-[17px] place-items-center rounded-full px-1 text-[10px] not-italic ${
+                  cardSide === 'back' ? 'bg-white text-ink' : 'bg-accent text-white'
+                }`}
+              >
+                {customItems.length}
+              </i>
+            )}
+          </button>
+        </div>
+      </div>
+
+      {cardSide === 'front' ? (
+        <div className="rounded-[16px] border border-line bg-white p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b-2 border-dashed border-line pb-3">
+            <ZoidLogoMark className="h-[30px] w-auto text-ink" />
+            <div className="text-right">
+              <div className="flex items-center justify-end gap-1.5">
+                {isPreOrder && (
+                  <span className="rounded-full bg-accent px-2 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.06em] text-white">
+                    Pre-order
+                  </span>
+                )}
+                <span className="block text-[10px] font-bold uppercase tracking-[0.08em] text-mut">
+                  Supplier Dispatch Card
                 </span>
-              )}
-              <span className="block text-[10px] font-bold uppercase tracking-[0.08em] text-mut">
-                Supplier Dispatch Card
-              </span>
+              </div>
+              <b className="text-[15px] font-bold text-accent">Order {order.no}</b>
             </div>
-            <b className="text-[15px] font-bold text-accent">Order {order.no}</b>
           </div>
-        </div>
 
-        {/* Destination location ONLY */}
-        <div className="mb-3 rounded-[12px] bg-bg px-3.5 py-3">
-          <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-mut">
-            Deliver to
-          </span>
-          <b className="mt-0.5 block break-words text-[15px] font-semibold text-ink">
-            {order.destination || 'Confirm location on WhatsApp'}
-          </b>
-          {order.mode && (
-            <span className="mt-1 inline-block rounded-full bg-white px-2.5 py-[2px] text-[11px] font-medium text-accent shadow-[inset_0_0_0_1px_var(--line)]">
-              {order.mode}
+          {/* Destination location ONLY */}
+          <div className="mb-3 rounded-[12px] bg-bg px-3.5 py-3">
+            <span className="block text-[11px] font-semibold uppercase tracking-[0.06em] text-mut">
+              Deliver to
             </span>
-          )}
-        </div>
+            <b className="mt-0.5 block break-words text-[15px] font-semibold text-ink">
+              {order.destination || 'Confirm location on WhatsApp'}
+            </b>
+            {order.mode && (
+              <span className="mt-1 inline-block rounded-full bg-white px-2.5 py-[2px] text-[11px] font-medium text-accent shadow-[inset_0_0_0_1px_var(--line)]">
+                {order.mode}
+              </span>
+            )}
+          </div>
 
-        {/* Jersey list with limited details — ZERO prices or billing */}
-        {items.length ? (
-          <ul className="grid list-none gap-3 p-0">
-            {items.map((c, idx) => {
-              const p = products.find((x) => x.id === c.id);
-              const [nm, num] = nn(c);
-              const custom = Boolean(c.x);
-              return (
-                <li
-                  key={`${c.id}-${c.size}-${idx}`}
-                  className="grid grid-cols-[96px_1fr] items-center gap-3 rounded-[12px] border border-line p-2.5 max-[420px]:grid-cols-[80px_1fr]"
-                >
-                  <CartLineJerseyPreview
-                    line={c}
-                    product={p}
-                    className="!aspect-square !w-full !rounded-[9px] !p-1"
-                  />
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <b className="block break-words text-[15px] font-semibold text-ink">
-                        {p ? p.n : `Jersey #${c.id}`}
-                      </b>
-                      {Boolean(c.pre) && (
-                        <span className="rounded-full bg-accent px-2 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.05em] text-white">
-                          Pre-order
+          {/* Jersey list with limited details — ZERO prices or billing */}
+          {items.length ? (
+            <ul className="grid list-none gap-3 p-0">
+              {items.map((c, idx) => {
+                const p = products.find((x) => x.id === c.id);
+                const [nm, num] = nn(c);
+                const custom = Boolean(c.x);
+                return (
+                  <li
+                    key={`${c.id}-${c.size}-${idx}`}
+                    className="grid grid-cols-[96px_1fr] items-center gap-3 rounded-[12px] border border-line p-2.5 max-[420px]:grid-cols-[80px_1fr]"
+                  >
+                    <CartLineJerseyPreview
+                      line={c}
+                      product={p}
+                      className="!aspect-square !w-full !rounded-[9px] !p-1"
+                    />
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <b className="block break-words text-[15px] font-semibold text-ink">
+                          {p ? p.n : c.name || `Jersey #${c.id}`}
+                        </b>
+                        {Boolean(c.pre) && (
+                          <span className="rounded-full bg-accent px-2 py-[1px] text-[9.5px] font-bold uppercase tracking-[0.05em] text-white">
+                            Pre-order
+                          </span>
+                        )}
+                      </div>
+                      <p className="mt-0.5 text-[13px] font-medium text-mut">
+                        Size {c.size} · Qty {c.qty}
+                      </p>
+                      {custom ? (
+                        <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded-[8px] bg-[#fff3f3] px-2.5 py-1 text-[12px]">
+                          <span className="font-bold uppercase tracking-[0.05em] text-accent">
+                            Print:
+                          </span>
+                          <b className="font-semibold text-ink">
+                            {[nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join(' ') ||
+                              c.x}
+                          </b>
+                        </div>
+                      ) : (
+                        <span className="mt-1.5 inline-block text-[12px] text-mut">
+                          No custom print
                         </span>
                       )}
                     </div>
-                    <p className="mt-0.5 text-[13px] font-medium text-mut">
-                      Size {c.size} · Qty {c.qty}
-                    </p>
-                    {custom ? (
-                      <div className="mt-2 inline-flex flex-wrap items-center gap-1.5 rounded-[8px] bg-[#fff3f3] px-2.5 py-1 text-[12px]">
-                        <span className="font-bold uppercase tracking-[0.05em] text-accent">
-                          Print:
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="rounded-[10px] bg-bg p-3 text-[13px] text-mut">
+              This older order does not have saved jersey item previews.
+            </p>
+          )}
+        </div>
+      ) : (
+        /* REVERSE SIDE (BACK): Customization sampling & details — ZERO prices or customer phone/email */
+        <div className="rounded-[16px] border border-line bg-white p-4">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b-2 border-dashed border-line pb-3">
+            <ZoidLogoMark className="h-[30px] w-auto text-ink" />
+            <div className="text-right">
+              <span className="block text-[10px] font-bold uppercase tracking-[0.08em] text-mut">
+                Back · Customization
+              </span>
+              <b className="text-[15px] font-bold text-accent">Order {order.no}</b>
+            </div>
+          </div>
+
+          <div className="mb-3 rounded-[12px] bg-bg px-3.5 py-2.5">
+            <span className="block text-[10.5px] font-semibold uppercase tracking-[0.06em] text-mut">
+              Deliver to
+            </span>
+            <b className="block break-words text-[13.5px] font-semibold text-ink">
+              {order.destination || 'Confirm location on WhatsApp'}
+              {order.mode ? ` · ${order.mode}` : ''}
+            </b>
+          </div>
+
+          {customItems.length ? (
+            <ul className="grid list-none gap-3 p-0">
+              {customItems.map((c, idx) => {
+                const p = products.find((x) => x.id === c.id);
+                const [nm, num] = nn(c);
+                const printKit = p ? kit(p) : { c: '#ffffff', f: 'Oswald', l: 'club style' };
+                return (
+                  <li
+                    key={`back-${c.id}-${c.size}-${idx}`}
+                    className="grid grid-cols-[128px_1fr] items-center gap-3 rounded-[12px] border border-line p-3 max-[420px]:grid-cols-1"
+                  >
+                    <CartLineJerseyPreview
+                      line={c}
+                      product={p}
+                      forceBack
+                      className="!aspect-square !w-full !rounded-[10px] !p-1"
+                    />
+                    <div className="min-w-0">
+                      <b className="block break-words text-[15px] font-semibold text-ink">
+                        {p ? p.n : c.name || `Jersey #${c.id}`}
+                      </b>
+                      <p className="mt-0.5 text-[12.5px] font-medium text-mut">
+                        Size {c.size} · Qty {c.qty}
+                      </p>
+                      <div className="mt-2 rounded-[10px] bg-[#fff3f3] px-3 py-2">
+                        <span className="block text-[10px] font-bold uppercase tracking-[0.06em] text-accent">
+                          Custom print sampling
                         </span>
-                        <b className="font-semibold text-ink">
+                        <b className="block break-words text-[16px] font-bold text-ink">
                           {[nm && nm.toUpperCase(), num && `#${num}`].filter(Boolean).join(' ') ||
                             c.x}
                         </b>
+                        <span className="block text-[11.5px] text-mut">
+                          Style: {printKit.l} · {printKit.f}
+                        </span>
                       </div>
-                    ) : (
-                      <span className="mt-1.5 inline-block text-[12px] text-mut">
-                        No custom print
-                      </span>
-                    )}
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        ) : (
-          <p className="rounded-[10px] bg-bg p-3 text-[13px] text-mut">
-            This older order does not have saved jersey item previews.
-          </p>
-        )}
-      </div>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <div className="rounded-[12px] bg-bg px-4 py-6 text-center text-[13.5px] text-mut">
+              No custom print requested for this order.
+            </div>
+          )}
+
+          {plainItems.length > 0 && (
+            <div className="mt-3 border-t border-dashed border-line pt-2.5 text-[12px] text-mut">
+              <b className="block text-[10.5px] uppercase tracking-[0.05em]">No custom print on:</b>
+              {plainItems.map((c, idx) => {
+                const p = products.find((x) => x.id === c.id);
+                return (
+                  <span key={`plain-${c.id}-${idx}`} className="block text-ink">
+                    • {p ? p.n : c.name || `Jersey #${c.id}`} — Size {c.size}, Qty {c.qty}
+                  </span>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Admin-only WhatsApp dispatch panel for Lagos & Port Harcourt suppliers */}
       {adminDispatch && (
@@ -374,8 +570,8 @@ export function SupplierDeliveryCardContent({
                 Send to suppliers on WhatsApp
               </h3>
               <p className="mt-0.5 text-[12px] text-mut">
-                Sends this price-free card &amp; text only (jersey, size, qty &amp; delivery
-                location — no price or billing info).
+                Sends this price-free delivery card, customization back, &amp; written details
+                (jersey, size, qty, print &amp; destination — no price or billing info).
               </p>
             </div>
             {(!cleanWaPhone(adminDispatch.lagosPhone) ||
@@ -438,23 +634,50 @@ export function SupplierDeliveryCardContent({
             })}
           </div>
 
-          <button
-            type="button"
-            onClick={handleCopyText}
-            className="mt-2.5 inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[10px] bg-bg text-[12.5px] font-medium text-ink"
-          >
-            Copy supplier message (no prices)
-          </button>
+          <div className="mt-2.5 grid grid-cols-2 gap-2 max-[480px]:grid-cols-1">
+            <button
+              type="button"
+              onClick={handleShareCards}
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[10px] border-ink bg-white text-[12.5px] font-semibold text-ink"
+            >
+              <Icon name="wa" size={15} /> Share card + text
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyText}
+              className="inline-flex min-h-[40px] w-full items-center justify-center gap-1.5 rounded-[10px] bg-bg text-[12.5px] font-medium text-ink"
+            >
+              Copy message (no prices)
+            </button>
+          </div>
         </div>
       )}
 
-      <button
-        type="button"
-        onClick={handleDownload}
-        className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 border-ink bg-ink text-[14px] font-semibold text-white hover:border-accent hover:bg-accent"
-      >
-        <Icon name="dn" size={17} /> Download supplier delivery card
-      </button>
+      <div className="space-y-2">
+        <button
+          type="button"
+          onClick={handleDownloadCombined}
+          className="inline-flex min-h-[48px] w-full items-center justify-center gap-2 border-ink bg-ink text-[14px] font-semibold text-white hover:border-accent hover:bg-accent"
+        >
+          <Icon name="dn" size={17} /> Download dispatch card (front + back)
+        </button>
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadFront}
+            className="min-h-[38px] rounded-[10px] bg-white text-[12px] font-medium text-ink"
+          >
+            Front only (delivery)
+          </button>
+          <button
+            type="button"
+            onClick={handleDownloadBack}
+            className="min-h-[38px] rounded-[10px] bg-white text-[12px] font-medium text-ink"
+          >
+            Back only (customization)
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
