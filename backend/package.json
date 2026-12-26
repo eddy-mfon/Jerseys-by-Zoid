@@ -1,0 +1,20 @@
+{
+  "name": "zoid-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "WhatsApp Cloud API -> Paystack payment link backend for Jerseys by Zoid (no database MVP)",
+  "type": "module",
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node --watch src/index.js",
+    "test": "node --test test/",
+    "smoke": "node scripts/smoke-test.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}
